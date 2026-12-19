@@ -98,3 +98,26 @@ is an upper bound for the faces that are unassigned today; for those only counts
 reported. `--holdout 0` runs the clustering on the library as it is.
 
 The dump holds face embeddings and cluster titles: keep it out of the repo.
+
+## Checking Photos in a real browser
+
+`tools/browser/nc_browser.mjs` drives headless Chromium through the Photos pages and
+reports, per step, what a user would see: time until the page is quiet, tiles shown or
+blank, frame rate while scrolling, requests (count, bytes, slowest, failed), console
+errors and long tasks. Install once with `npm ci` in `tools/browser/`.
+
+    node tools/browser/nc_browser.mjs --scenario timeline|faces|cluster|viewer|all \
+        [--runs N] [--base URL] [--user NAME] [--token-file PATH] [--viewport WxH] [--trace]
+
+It logs in with an app password read from the token file (never printed; the output is
+checked for it before exit). Exit code: 0 clean, 1 login or setup failure, 2 usage, 3 the
+site showed a fault (a `FAULT` line says which step and why). Each run writes
+`bench-results/<utc>-browser/` (`result.json`, a screenshot per faulty step).
+
+The tool cannot change the site: only GET, HEAD, OPTIONS, PROPFIND, REPORT and SEARCH
+requests to the base origin leave the browser; everything else is aborted and listed as
+`BLOCKED`. Other hosts are unreachable (dead proxy), popups are closed, WebSockets are
+replaced by a stub and the service worker is bypassed, so repeat visits use the HTTP
+cache only. Run 1 starts with an empty profile; later runs of the same call reuse it.
+
+Tests: `node --test tools/browser/nc_browser.test.mjs`.
