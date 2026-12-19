@@ -23,11 +23,18 @@ final class FaceClusterAnalyzer {
 	public const DIMENSIONS = 512;
 	public const MAX_OVERLAP_NEW_CLUSTER = 0.1;
 	public const MIN_OVERLAP_EXISTING_CLUSTER = 0.5;
+	public const REFERENCE_SAMPLE_BUDGET_SHARE = 0.5;
+	public const MIN_REFERENCE_SAMPLE_SIZE = 2;
 
 	private FaceDetectionMapper $faceDetections;
 	private FaceClusterMapper $faceClusters;
 	private Logger $logger;
-	private int $minDatasetSize = self::MIN_DATASET_SIZE;
+	private int $minDatasetSize;
+	private float $minDetectionSize;
+	private float $minClusterSeparation;
+	private float $maxClusterEdgeLength;
+	private float $maxOverlapNewCluster;
+	private float $minOverlapExistingCluster;
 	private SettingsService $settingsService;
 
 	public function __construct(FaceDetectionMapper $faceDetections, FaceClusterMapper $faceClusters, Logger $logger, SettingsService $settingsService) {
@@ -35,6 +42,13 @@ final class FaceClusterAnalyzer {
 		$this->faceClusters = $faceClusters;
 		$this->logger = $logger;
 		$this->settingsService = $settingsService;
+
+		$this->minDatasetSize = self::MIN_DATASET_SIZE;
+		$this->minDetectionSize = self::MIN_DETECTION_SIZE;
+		$this->minClusterSeparation = self::MIN_CLUSTER_SEPARATION;
+		$this->maxClusterEdgeLength = self::MAX_CLUSTER_EDGE_LENGTH;
+		$this->maxOverlapNewCluster = self::MAX_OVERLAP_NEW_CLUSTER;
+		$this->minOverlapExistingCluster = self::MIN_OVERLAP_EXISTING_CLUSTER;
 	}
 
 	public function setMinDatasetSize(int $minSize) : void {
@@ -42,10 +56,11 @@ final class FaceClusterAnalyzer {
 	}
 
 	/**
+	 * @return bool Whether there may be more unclustered detections left for this user that did not fit into this batch
 	 * @throws \OCP\DB\Exception
 	 * @throws \JsonException
 	 */
-	public function calculateClusters(string $userId, int $batchSize = 0): void {
+	public function calculateClusters(string $userId, int $batchSize = 0): bool {
 		$this->logger->debug('ClusterDebug: Retrieving face detections for user ' . $userId);
 
 		if ($batchSize === 0) {
@@ -57,19 +72,31 @@ final class FaceClusterAnalyzer {
 		$existingClusters = $this->faceClusters->findByUserId($userId);
 		/** @var array<int,int> $maxVotesByCluster */
 		$maxVotesByCluster = [];
+		$referenceSampleSize = $this->getReferenceSampleSize(count($existingClusters), $batchSize);
 		foreach ($existingClusters as $existingCluster) {
-			$sampled = $this->faceDetections->findClusterSample($existingCluster->getId(), $this->getReferenceSampleSize(count($existingClusters)));
+			$sampled = $this->faceDetections->findClusterSample($existingCluster->getId(), $referenceSampleSize);
 			$sampledDetections = array_merge($sampledDetections, $sampled);
 			$maxVotesByCluster[$existingCluster->getId()] = count($sampled);
 		}
 
+		// Every existing cluster must be represented, otherwise its faces would be clustered
+		// into a duplicate cluster. If that alone exceeds the batch budget, we cannot honour it.
+		if ($batchSize > 0 && count($sampledDetections) > $batchSize) {
+			$this->logger->warning('ClusterDebug: The batch size of ' . $batchSize . ' detections is too small for the ' . count($existingClusters) . ' existing clusters of user ' . $userId . '; loading ' . count($sampledDetections) . ' reference detections instead. Consider raising the PHP memory limit.');
+		}
+
+		$batchFull = false;
 		if ($batchSize > 0) {
-			$rejectedDetections = $this->faceDetections->sampleRejectedDetectionsByUserId($userId, $this->getRejectSampleSize($batchSize), self::MIN_DETECTION_SIZE, self::MIN_DETECTION_SIZE);
-			$requestedFreshDetectionCount = max($batchSize - count($rejectedDetections) - count($sampledDetections), 500);
-			$freshDetections = $this->faceDetections->findUnclusteredByUserId($userId, $requestedFreshDetectionCount, self::MIN_DETECTION_SIZE, self::MIN_DETECTION_SIZE);
+			$rejectedDetections = $this->faceDetections->sampleRejectedDetectionsByUserId($userId, $this->getRejectSampleSize($batchSize), $this->minDetectionSize, $this->minDetectionSize);
+			// Guarantee forward progress even when samples and rejects have eaten the whole
+			// budget, but keep the floor relative so a small batch size stays a small batch.
+			$freshDetectionFloor = min(500, (int)round($batchSize * (1.0 - self::REFERENCE_SAMPLE_BUDGET_SHARE)));
+			$requestedFreshDetectionCount = max($batchSize - count($rejectedDetections) - count($sampledDetections), $freshDetectionFloor);
+			$freshDetections = $this->faceDetections->findUnclusteredByUserId($userId, $requestedFreshDetectionCount, $this->minDetectionSize, $this->minDetectionSize);
+			$batchFull = count($freshDetections) >= $requestedFreshDetectionCount;
 		} else {
-			$freshDetections = $this->faceDetections->findUnclusteredByUserId($userId, 0, self::MIN_DETECTION_SIZE, self::MIN_DETECTION_SIZE);
-			$rejectedDetections = $this->faceDetections->sampleRejectedDetectionsByUserId($userId, $this->getRejectSampleSize(count($freshDetections)), self::MIN_DETECTION_SIZE, self::MIN_DETECTION_SIZE);
+			$freshDetections = $this->faceDetections->findUnclusteredByUserId($userId, 0, $this->minDetectionSize, $this->minDetectionSize);
+			$rejectedDetections = $this->faceDetections->sampleRejectedDetectionsByUserId($userId, $this->getRejectSampleSize(count($freshDetections)), $this->minDetectionSize, $this->minDetectionSize);
 		}
 
 
@@ -78,7 +105,7 @@ final class FaceClusterAnalyzer {
 
 		if (count($detections) < $this->minDatasetSize || count($freshDetections) === 0) {
 			$this->logger->debug('ClusterDebug: Not enough face detections found');
-			return;
+			return false;
 		}
 
 		$this->logger->debug('ClusterDebug: Found ' . count($freshDetections) . " fresh detections. Adding " . count($rejectedDetections). " old detections and " . count($sampledDetections). " sampled detections from already existing clusters. Calculating clusters on " . count($detections) . " detections.");
@@ -94,7 +121,7 @@ final class FaceClusterAnalyzer {
 		$hdbscan = new HDBSCAN($dataset, $this->getMinClusterSize($n), $this->getMinSampleSize($n));
 
 		$numberOfClusteredDetections = 0;
-		$clusters = $hdbscan->predict(self::MIN_CLUSTER_SEPARATION, self::MAX_CLUSTER_EDGE_LENGTH);
+		$clusters = $hdbscan->predict($this->minClusterSeparation, $this->maxClusterEdgeLength);
 
 		foreach ($clusters as $flatCluster) {
 			/** @var int[] $detectionKeys */
@@ -132,10 +159,10 @@ final class FaceClusterAnalyzer {
 			}
 
 			// If more than X% of already clustered detections are for this, we keep it
-			if ($overlap > self::MIN_OVERLAP_EXISTING_CLUSTER) {
+			if ($overlap > $this->minOverlapExistingCluster) {
 				$clusterId = $oldClusterId;
 				$cluster = $this->faceClusters->find($clusterId);
-			} elseif ($overlap < self::MAX_OVERLAP_NEW_CLUSTER) {
+			} elseif ($overlap < $this->maxOverlapNewCluster) {
 				// otherwise we create a new cluster
 
 				$cluster = new FaceCluster();
@@ -180,6 +207,7 @@ final class FaceClusterAnalyzer {
 
 		$this->settingsService->setSetting('clusterFaces.status', 'true');
 		$this->settingsService->setSetting('clusterFaces.lastRun', (string)time());
+		return $batchFull;
 	}
 
 	/**
@@ -187,16 +215,20 @@ final class FaceClusterAnalyzer {
 	 * @return list<float>
 	 */
 	public static function calculateCentroidOfDetections(array $detections): array {
-		// init 512 dimensional vector
-		/** @var list<float> $sum */
-		$sum = [];
-		for ($i = 0; $i < self::DIMENSIONS; $i++) {
-			$sum[] = 0.0;
+		if (count($detections) === 0) {
+			/** @var list<float> $empty */
+			$empty = [];
+			for ($i = 0; $i < self::DIMENSIONS; $i++) {
+				$empty[] = 0.0;
+			}
+			return $empty;
 		}
 
-		if (count($detections) === 0) {
-			return $sum;
-		}
+		// Size the accumulator from the first detection so both 128-dim (legacy) and
+		// 512-dim (buffalo_l/taskprocessing) embeddings work without a runtime switch.
+		$dimensions = count(reset($detections)->getVector());
+		/** @var list<float> $sum */
+		$sum = array_fill(0, $dimensions, 0.0);
 
 		foreach ($detections as $detection) {
 			$sum = array_map(static function (float $el, float $el2): float {
@@ -266,12 +298,24 @@ final class FaceClusterAnalyzer {
 
 	/**
 	 * Grows to ~5000 detections for ~200-800 clusters (detections per cluster drop exponentially)
-	 * and then grows linearly with 5 detections per cluster
+	 * and then grows linearly with 5 detections per cluster.
+	 *
+	 * Capped so that all reference samples together stay within their share of the batch
+	 * budget: without that cap the ~5000+ sampled detections dwarf a batch size derived
+	 * from a low memory limit, and the budget would bound nothing.
 	 * @param int $numberClusters
+	 * @param int $batchSize 0 for an unbounded run
 	 * @return int
 	 */
-	private function getReferenceSampleSize(int $numberClusters) : int {
-		return (int)round(75.0 * 2.0 ** (-0.007 * $numberClusters) + 5.0);
+	private function getReferenceSampleSize(int $numberClusters, int $batchSize = 0) : int {
+		$sampleSize = (int)round(75.0 * 2.0 ** (-0.007 * $numberClusters) + 5.0);
+
+		if ($batchSize <= 0 || $numberClusters === 0) {
+			return $sampleSize;
+		}
+
+		$sizePerClusterBudget = (int)floor($batchSize * self::REFERENCE_SAMPLE_BUDGET_SHARE / $numberClusters);
+		return max(self::MIN_REFERENCE_SAMPLE_SIZE, min($sampleSize, $sizePerClusterBudget));
 	}
 
 	private function getRejectSampleSize(int $batchSize): int {

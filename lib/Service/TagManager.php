@@ -7,6 +7,9 @@
 declare(strict_types=1);
 namespace OCA\Recognize\Service;
 
+use OCA\Recognize\AuditLog\AuditEventFactory;
+use OCA\Recognize\AuditLog\Operation;
+use OCP\EventDispatcher\IEventDispatcher;
 use OCP\IUser;
 use OCP\SystemTag\ISystemTag;
 use OCP\SystemTag\ISystemTagManager;
@@ -18,10 +21,12 @@ final class TagManager {
 
 	private ISystemTagManager $tagManager;
 	private ISystemTagObjectMapper $objectMapper;
+	private IEventDispatcher $eventDispatcher;
 
-	public function __construct(ISystemTagManager $systemTagManager, ISystemTagObjectMapper $objectMapper) {
+	public function __construct(ISystemTagManager $systemTagManager, ISystemTagObjectMapper $objectMapper, IEventDispatcher $eventDispatcher) {
 		$this->tagManager = $systemTagManager;
 		$this->objectMapper = $objectMapper;
+		$this->eventDispatcher = $eventDispatcher;
 	}
 
 	/**
@@ -80,9 +85,9 @@ final class TagManager {
 		}, $tags);
 		$tags[] = $this->getProcessedTag($creator)->getId();
 		/** @var array<string, string[]> $tagsByFile */
-		$tagsByFile = $this->objectMapper->getTagIdsForObjects([$fileId], 'files');
+		$tagsByFile = $this->objectMapper->getTagIdsForObjects([(string)$fileId], 'files');
 		$oldTags = $tagsByFile[(string) $fileId];
-		$this->objectMapper->assignTags((string)$fileId, 'files', array_unique(array_merge($tags, $oldTags)));
+		$this->objectMapper->assignTags((string)$fileId, 'files', array_values(array_unique(array_merge($tags, $oldTags))));
 	}
 
 	/**
@@ -114,7 +119,7 @@ final class TagManager {
 		$processedId = $this->getProcessedTag()->getId();
 		foreach ($classifiedChunks as $classifiedChunk) {
 			/** @var array<string,string[]> $tagIdsByFile */
-			$tagIdsByFile = $this->objectMapper->getTagIdsForObjects($classifiedChunk, 'files');
+			$tagIdsByFile = $this->objectMapper->getTagIdsForObjects(array_values($classifiedChunk), 'files');
 			$missedChunk = array_keys(array_filter($tagIdsByFile, function ($tags) use ($processedId) : bool {
 				return count($tags) === 1 && $tags[0] !== $processedId;
 			}));
@@ -134,6 +139,13 @@ final class TagManager {
 		$fileIds = $this->findClassifiedFiles();
 		foreach ($fileIds as $id) {
 			$this->objectMapper->unassignTags($id, 'files', $tagIds);
+		}
+		if (count($fileIds) > 0) {
+			$this->eventDispatcher->dispatchTyped(AuditEventFactory::create(
+				Operation::ClassificationsReset,
+				'Removed Recognize classification tags from %s files',
+				['fileCount' => count($fileIds)],
+			));
 		}
 	}
 
@@ -166,20 +178,40 @@ final class TagManager {
 	 * @throws \JsonException
 	 */
 	public function removeEmptyTags(): void {
+		$deletedTagIds = [];
 		foreach ($this->getClassifierTags() as $tag) {
 			$files = $this->objectMapper->getObjectIdsForTags($tag->getId(), 'files', 1);
 			if (empty($files)) {
 				$this->tagManager->deleteTags($tag->getId());
+				$deletedTagIds[] = $tag->getId();
 			}
 		}
+		$this->logDeletedTags(Operation::EmptyTagsDeleted, 'Deleted %s empty system tags', $deletedTagIds);
 	}
 
 	public function removeTags(array $tagNames) :void {
 		$tags = $this->tagManager->getAllTags();
+		$deletedTagIds = [];
 		foreach ($tags as $tag) {
 			if (in_array($tag->getName(), $tagNames)) {
 				$this->tagManager->deleteTags($tag->getId());
+				$deletedTagIds[] = $tag->getId();
 			}
 		}
+		$this->logDeletedTags(Operation::LegacyTagsDeleted, 'Deleted %s legacy Recognize system tags', $deletedTagIds);
+	}
+
+	/**
+	 * @param list<string> $tagIds
+	 */
+	private function logDeletedTags(Operation $operation, string $message, array $tagIds): void {
+		if (count($tagIds) === 0) {
+			return;
+		}
+		$this->eventDispatcher->dispatchTyped(AuditEventFactory::create(
+			$operation,
+			$message,
+			['count' => count($tagIds), 'tagIds' => $tagIds],
+		));
 	}
 }

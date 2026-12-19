@@ -10,11 +10,10 @@ declare(strict_types=1);
 namespace OCA\Recognize\Controller;
 
 use OCA\Recognize\BackgroundJobs\ClusterFacesJob;
-use OCA\Recognize\BackgroundJobs\SchedulerJob;
 use OCA\Recognize\BackgroundJobs\StorageCrawlJob;
-use OCA\Recognize\Constants;
 use OCA\Recognize\Db\FaceClusterMapper;
 use OCA\Recognize\Db\FaceDetectionMapper;
+use OCA\Recognize\Service\BackgroundJobService;
 use OCA\Recognize\Service\PendingService;
 use OCA\Recognize\Service\SettingsService;
 use OCA\Recognize\Service\TagManager;
@@ -39,8 +38,9 @@ final class AdminController extends Controller {
 	private IAppConfig $config;
 	private FaceDetectionMapper $faceDetections;
 	private IBinaryFinder $binaryFinder;
+	private BackgroundJobService $backgroundJobs;
 
-	public function __construct(string $appName, IRequest $request, TagManager $tagManager, IJobList $jobList, SettingsService $settingsService, PendingService $pending, FaceClusterMapper $clusterMapper, FaceDetectionMapper $detectionMapper, IAppConfig $config, FaceDetectionMapper $faceDetections, IBinaryFinder $binaryFinder) {
+	public function __construct(string $appName, IRequest $request, TagManager $tagManager, IJobList $jobList, SettingsService $settingsService, PendingService $pending, FaceClusterMapper $clusterMapper, FaceDetectionMapper $detectionMapper, IAppConfig $config, FaceDetectionMapper $faceDetections, IBinaryFinder $binaryFinder, BackgroundJobService $backgroundJobs) {
 		parent::__construct($appName, $request);
 		$this->tagManager = $tagManager;
 		$this->jobList = $jobList;
@@ -51,6 +51,7 @@ final class AdminController extends Controller {
 		$this->config = $config;
 		$this->faceDetections = $faceDetections;
 		$this->binaryFinder = $binaryFinder;
+		$this->backgroundJobs = $backgroundJobs;
 	}
 
 	public function reset(): JSONResponse {
@@ -59,20 +60,12 @@ final class AdminController extends Controller {
 	}
 
 	public function clearAllJobs(): JSONResponse {
-		// Purge rows left over from the TensorFlow-era jobs. Those classes no
-		// longer exist, so they are removed by name rather than by ::class.
-		foreach (Constants::LEGACY_JOB_CLASSES as $legacy) {
-			$this->jobList->remove($legacy);
-		}
-		$this->jobList->remove(ClusterFacesJob::class);
-		$this->jobList->remove(SchedulerJob::class);
-		$this->jobList->remove(StorageCrawlJob::class);
+		$this->backgroundJobs->clearAllJobs();
 		return new JSONResponse([]);
 	}
 
 	public function recrawl(): JSONResponse {
-		$this->clearAllJobs();
-		$this->jobList->add(SchedulerJob::class);
+		$this->backgroundJobs->scheduleRecrawl();
 		return new JSONResponse([]);
 	}
 
@@ -169,14 +162,14 @@ final class AdminController extends Controller {
 		try {
 			exec($this->settingsService->getSetting('ffmpeg_binary') . ' -version' . ' 2>&1', $output, $returnCode);
 		} catch (\Throwable $e) {
-			return new JSONResponse(['ffmpeg' => null]);
+			return new JSONResponse(['ffmpeg' => false]);
 		}
 
 		if ($returnCode !== 0) {
 			return new JSONResponse(['ffmpeg' => false]);
 		}
 
-		if (preg_match('/version (.*?) /', trim($output[0]), $matches) !== 1) {
+		if (!isset($output[0]) || preg_match('/version (.*?) /', trim($output[0]), $matches) !== 1) {
 			return new JSONResponse(['ffmpeg' => false]);
 		}
 		$version = $matches[1];

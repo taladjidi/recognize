@@ -1,13 +1,17 @@
 OC.L10N.register(
     "recognize",
     {
+    "Categories" : "Flokkar",
+    "Images" : "Myndir",
+    "Videos" : "Myndskeið",
     "Failed to load settings" : "Mistókst að hlaða inn stillingum",
     "Failed to save settings" : "Mistókst að vista stillingar",
     "never" : "aldrei",
     "{time} ago" : "fyrir {time} síðan",
     "Status" : "Staða",
-    "Reset" : "Endurstilla",
+    "Background jobs" : "Verk í bakgrunni",
     "Architecture" : "Tölvuhögun",
+    "Building" : "Bygging",
     "Farm" : "Býli",
     "Landscape" : "Lárétt",
     "Portrait" : "Lóðrétt",

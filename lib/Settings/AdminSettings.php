@@ -35,6 +35,8 @@ final class AdminSettings implements ISettings {
 		$tagsEnabled = $this->appManager->isEnabledForAnyone('systemtags');
 		$this->initialState->provideInitialState('tagsEnabled', $tagsEnabled);
 
+		$this->initialState->provideInitialState('faceEmbeddingDimensions', $this->settingsService->getFaceEmbeddingDimensions() ?? 0);
+
 		return new TemplateResponse('recognize', 'admin');
 	}
 

@@ -1,11 +1,14 @@
 OC.L10N.register(
     "recognize",
     {
+    "Categories" : "Categorías",
+    "Images" : "Imágenes",
+    "Videos" : "Videos",
     "Failed to load settings" : "No se pudo cargar la configuración",
     "Failed to save settings" : "No se pudo guardar la configuración",
     "never" : "nunca",
     "Status" : "Estatus",
-    "Reset" : "Reiniciar",
+    "Background jobs" : "Tareas en segundo plano",
     "Architecture" : "Arquitectura",
     "Landscape" : "Paisaje",
     "Portrait" : "Retrato",
