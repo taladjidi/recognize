@@ -59,7 +59,8 @@ export async function scrollAndSample(selector, totalDy, increments, windowMs) {
   window.__ncBench.scrollApplied = false;
   let last = await new Promise((resolve) => requestAnimationFrame(resolve));
   const startedAt = last;
-  while (last - startedAt < windowMs) {
+  // Slow frames must not cut the scroll short: every increment is applied first.
+  while (done < increments || last - startedAt < windowMs) {
     el.scrollBy({ top: done < increments ? stepDy : 0, behavior: 'instant' });
     done += 1;
     window.__ncBench.scrollApplied = done >= increments;

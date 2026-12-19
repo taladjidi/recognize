@@ -6,7 +6,8 @@
 // time on the server; this is unavoidable.
 import puppeteer from 'puppeteer-core';
 import { parseArgs } from 'node:util';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -42,6 +43,11 @@ const REASON_POPUP = 'block-popup';
 const REASON_WEBSOCKET = 'block-websocket';
 const DEAD_PROXY = 'http://127.0.0.1:9'; // discard port: nothing listens, every non-base host is unreachable
 const LOOPBACK_RULE = '<-loopback>'; // removes Chromium's implicit proxy bypass for loopback
+const PHOTOS_ASSET_PATTERN = /^\/apps\/photos\/(js|css)\/(.+)$/; // assets served from --photos-dir
+const ASSET_CONTENT_TYPES = { '.mjs': 'text/javascript', '.js': 'text/javascript', '.css': 'text/css', '.map': 'application/json', '.json': 'application/json', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' };
+const DEFAULT_CONTENT_TYPE = 'application/octet-stream';
+const STATUS_OK = 200; // HTTP
+const STATUS_NOT_FOUND = 404; // HTTP
 const ABORT_REASON = 'blockedbyclient'; // Puppeteer abort error code
 // Environment.
 const CHROMIUM_PATH = '/usr/bin/chromium-browser'; // verified on this machine
@@ -61,13 +67,15 @@ const EXIT_FAULT = 3;
 
 const USAGE = `usage: node tools/browser/nc_browser.mjs --scenario ${SCENARIO_NAMES.join('|')}|all
   [--runs N=1] [--base ${DEFAULT_BASE}] [--user ${DEFAULT_USER}] [--token-file ${DEFAULT_TOKEN_FILE}]
-  [--viewport ${DEFAULT_VIEWPORT}] [--block PATTERNS] [--trace] [--out DIR]
+  [--viewport ${DEFAULT_VIEWPORT}] [--block PATTERNS] [--photos-dir DIR] [--trace] [--out DIR]
 --base must be an https URL. --out names the parent directory of the run directory
   (default ${RESULTS_DIR}/ under the repo root); the run writes <out>/<utc>-browser/.
 --block takes absolute URLPattern strings (WHATWG, as Chrome DevTools
   Network.setBlockedURLs wants; not regexes): '*' matches any run of characters;
   separate several with commas,
   e.g. --block 'https://aladjidi.xyz/apps/photos/api/v1/preview/*'.
+--photos-dir serves DIR/js and DIR/css as /apps/photos/js and /apps/photos/css (a local Photos
+  build); a file missing there is a 404, never fetched from the site.
 Read-only: requests with a method outside ${READ_METHODS.join(', ')}, or to another origin, are blocked and listed.
 Exit: 0 clean, 1 login/reach failure, 2 bad arguments, 3 faults (blank tiles, timeouts, failed requests, page errors, step faults).`;
 
@@ -79,6 +87,7 @@ const OPTIONS = {
   'token-file': { type: 'string', default: DEFAULT_TOKEN_FILE },
   viewport: { type: 'string', default: DEFAULT_VIEWPORT },
   block: { type: 'string', default: '' },
+  'photos-dir': { type: 'string' },
   trace: { type: 'boolean', default: false },
   out: { type: 'string' },
   help: { type: 'boolean', default: false },
@@ -606,15 +615,62 @@ export function routeDecision(method, url, baseOrigin) {
   return { action: 'continue', auth: !INLINE_PROTOCOLS.includes(parsed.protocol) && parsed.origin === baseOrigin, reason: verdict };
 }
 
+// True for a GET of /apps/photos/js|css/... on the base origin when `dir` is set.
+export function isPhotosAsset(method, url, baseOrigin, dir) {
+  const parsed = new URL(url);
+  return Boolean(dir) && method.toUpperCase() === 'GET' && parsed.origin === baseOrigin && PHOTOS_ASSET_PATTERN.test(parsed.pathname);
+}
+
+// The local file for an asset request, or null (not an asset, or it escapes `dir`).
+export function overrideFile(method, url, baseOrigin, dir) {
+  if (!isPhotosAsset(method, url, baseOrigin, dir)) {
+    return null;
+  }
+  const [, kind, rest] = PHOTOS_ASSET_PATTERN.exec(new URL(url).pathname);
+  const root = path.join(dir, kind);
+  let file;
+  try {
+    file = path.resolve(root, decodeURIComponent(rest));
+  } catch {
+    return null;
+  }
+  return file.startsWith(root + path.sep) ? file : null;
+}
+
+async function readAsset(file) {
+  try {
+    return await readFile(file);
+  } catch {
+    return null;
+  }
+}
+
+// Answers an asset request from the local build; a missing file is a 404, never the site's.
+async function respondLocal(request, gate) {
+  const file = overrideFile(request.method(), request.url(), gate.origin, gate.photosDir);
+  const body = file ? await readAsset(file) : null;
+  if (body) {
+    gate.served += 1;
+    return request.respond({ status: STATUS_OK, contentType: ASSET_CONTENT_TYPES[path.extname(file)] ?? DEFAULT_CONTENT_TYPE, headers: { 'Cache-Control': 'no-store' }, body });
+  }
+  gate.missing.add(new URL(request.url()).pathname);
+  return request.respond({ status: STATUS_NOT_FOUND, headers: { 'Cache-Control': 'no-store' }, body: '' });
+}
+
 // Lets a request through (adding the Authorization header only when the decision
-// says so) or aborts it and records why.
+// says so), answers it from --photos-dir, or aborts it and records why.
 async function routeRequest(request, gate) {
   const decision = routeDecision(request.method(), request.url(), gate.origin);
-  if (decision.action === 'continue') {
-    return decision.auth ? request.continue({ headers: { ...request.headers(), Authorization: `Basic ${gate.auth}` } }) : request.continue();
+  if (decision.action !== 'continue') {
+    gate.rec.noteBlocked(request.method(), request.url(), decision.reason);
+    return request.abort(ABORT_REASON);
   }
-  gate.rec.noteBlocked(request.method(), request.url(), decision.reason);
-  return request.abort(ABORT_REASON);
+  if (isPhotosAsset(request.method(), request.url(), gate.origin, gate.photosDir)) {
+    return respondLocal(request, gate);
+  }
+  // A request that brings its own Authorization (the Recognize API's Bearer token) keeps it.
+  const addBasic = decision.auth && !('authorization' in request.headers());
+  return addBasic ? request.continue({ headers: { ...request.headers(), Authorization: `Basic ${gate.auth}` } }) : request.continue();
 }
 
 function launchBrowser(profileDir, host) {
@@ -652,11 +708,11 @@ async function openPage(browser, args, auth, viewport) {
   await page.exposeFunction('__ncWebSocket', (url) => rec.noteEvent('WEBSOCKET', url, REASON_WEBSOCKET));
   await page.evaluateOnNewDocument(probes.installWebSocketStub);
   browser.on('targetcreated', (target) => closePopup(target, page.target(), rec).catch((err) => rec.onRouteError(err)));
-  const gate = { origin: new URL(args.base).origin, auth, rec };
+  const gate = { origin: new URL(args.base).origin, auth, rec, photosDir: args['photos-dir'], served: 0, missing: new Set() };
   await page.setRequestInterception(true);
   page.on('request', (request) => routeRequest(request, gate).catch((err) => rec.onRouteError(err)));
   await blockUrls(client, args.block);
-  return { page, rec };
+  return { page, rec, gate };
 }
 
 async function runAll(parsed, token, dir, report, secrets) {
@@ -664,7 +720,7 @@ async function runAll(parsed, token, dir, report, secrets) {
   const profileDir = mkdtempSync(path.join(tmpdir(), 'nc-browser-'));
   const browser = await launchBrowser(profileDir, new URL(args.base).hostname);
   try {
-    const { page, rec } = await openPage(browser, args, basicValue(args.user, token), viewport);
+    const { page, rec, gate } = await openPage(browser, args, basicValue(args.user, token), viewport);
     const ctx = { page, rec, base: args.base, viewport, dir, trace: args.trace, secrets, framesPromise: null, probe: null };
     report.chromium = await browser.version();
     const scenarios = args.scenario === 'all' ? SCENARIO_NAMES : [args.scenario];
@@ -672,6 +728,7 @@ async function runAll(parsed, token, dir, report, secrets) {
       report.runs.push(await runOnce(ctx, scenarios, run));
     }
     report.photos_scripts = rec.scripts;
+    report.photos_override = args['photos-dir'] ? { dir: args['photos-dir'], served: gate.served, missing: [...gate.missing].sort() } : undefined;
   } finally {
     await browser.close();
     rmSync(profileDir, { recursive: true, force: true });
@@ -700,6 +757,15 @@ export function checkBase(values) {
   }
 }
 
+function hasSubdir(dir, sub) {
+  return statSync(path.join(dir, sub), { throwIfNoEntry: false })?.isDirectory() === true;
+}
+
+function checkPhotosDir(values) {
+  const dir = values['photos-dir'];
+  return !dir || (hasSubdir(dir, 'js') && hasSubdir(dir, 'css')) ? null : '--photos-dir must contain js/ and css/ directories';
+}
+
 function checkViewport(values) {
   try {
     parseViewport(values.viewport);
@@ -720,8 +786,9 @@ export function parseArguments(argv) {
   if (values.help) {
     return { help: true };
   }
-  const error = [checkScenario, checkRuns, checkBase, checkViewport].map((check) => check(values)).find(Boolean);
-  return error ? { error } : { args: values, viewport: parseViewport(values.viewport) };
+  const error = [checkScenario, checkRuns, checkBase, checkViewport, checkPhotosDir].map((check) => check(values)).find(Boolean);
+  const photosDir = values['photos-dir'] ? { 'photos-dir': path.resolve(values['photos-dir']) } : {};
+  return error ? { error } : { args: { ...values, ...photosDir }, viewport: parseViewport(values.viewport) };
 }
 
 // Creates the fresh <parent>/<utc>-browser directory; the only place this run writes.
@@ -748,11 +815,18 @@ function finish(dir, report, secrets) {
   return null;
 }
 
+function printOverride(report, secrets) {
+  if (report.photos_override) {
+    emit(`OVERRIDE served ${report.photos_override.served} missing ${report.photos_override.missing.length}`, secrets);
+  }
+}
+
 async function execute(parsed, dir, report, token, secrets) {
   try {
     report.nextcloud_version = await fetchNextcloudVersion(parsed.args.base);
     await runAll(parsed, token, dir, report, secrets);
     const faults = printFaults(report.runs, secrets);
+    printOverride(report, secrets);
     blockedSummary(report.runs).forEach((line) => emit(line, secrets));
     return faults > 0 ? EXIT_FAULT : EXIT_OK;
   } catch (err) {

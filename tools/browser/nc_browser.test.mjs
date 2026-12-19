@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { checkBase, parseArguments, routeDecision, parseViewport, percentile, redact, requestVerdict, stepFaults } from './nc_browser.mjs';
+import { checkBase, overrideFile, parseArguments, routeDecision, parseViewport, percentile, redact, requestVerdict, stepFaults } from './nc_browser.mjs';
 
 const BASE = 'https://aladjidi.xyz';
 
@@ -120,4 +120,23 @@ test('parseArguments: error kind of each bad case', () => {
   assert.match(parseArguments(['--scenario', 'faces', '--runs', '0']).error, /--runs must be/);
   assert.match(parseArguments(['--scenario', 'faces', '--viewport', '10']).error, /bad --viewport/);
   assert.ok(parseArguments(['--bogus']).error);
+});
+
+const DIR = '/srv/photos';
+
+test('overrideFile maps js (query ignored) and css to the directory', () => {
+  assert.equal(overrideFile('GET', `${BASE}/apps/photos/js/photos-main.mjs?v=1`, BASE, DIR), '/srv/photos/js/photos-main.mjs');
+  assert.equal(overrideFile('GET', `${BASE}/apps/photos/css/photos-main.css`, BASE, DIR), '/srv/photos/css/photos-main.css');
+});
+
+test('overrideFile is null for everything else', () => {
+  assert.equal(overrideFile('POST', `${BASE}/apps/photos/js/a.mjs`, BASE, DIR), null);
+  assert.equal(overrideFile('GET', 'https://example.com/apps/photos/js/a.mjs', BASE, DIR), null);
+  assert.equal(overrideFile('GET', `${BASE}/apps/photos/img/x.svg`, BASE, DIR), null);
+  assert.equal(overrideFile('GET', `${BASE}/apps/photos/js/..%2f..%2fappinfo/info.xml`, BASE, DIR), null);
+  assert.equal(overrideFile('GET', `${BASE}/apps/photos/js/a.mjs`, BASE, undefined), null);
+});
+
+test('parseArguments: --photos-dir without js/ is a usage error', () => {
+  assert.match(parseArguments(['--scenario', 'faces', '--photos-dir', '/nonexistent']).error, /--photos-dir/);
 });

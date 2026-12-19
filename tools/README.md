@@ -107,7 +107,7 @@ blank, frame rate while scrolling, requests (count, bytes, slowest, failed), con
 errors and long tasks. Install once with `npm ci` in `tools/browser/`.
 
     node tools/browser/nc_browser.mjs --scenario timeline|faces|cluster|viewer|all \
-        [--runs N] [--base URL] [--user NAME] [--token-file PATH] [--viewport WxH] [--trace]
+        [--runs N] [--base URL] [--user NAME] [--token-file PATH] [--viewport WxH] [--photos-dir DIR] [--trace]
 
 It logs in with an app password read from the token file (never printed; the output is
 checked for it before exit). Exit code: 0 clean, 1 login or setup failure, 2 usage, 3 the
@@ -119,5 +119,12 @@ requests to the base origin leave the browser; everything else is aborted and li
 `BLOCKED`. Other hosts are unreachable (dead proxy), popups are closed, WebSockets are
 replaced by a stub and the service worker is bypassed, so repeat visits use the HTTP
 cache only. Run 1 starts with an empty profile; later runs of the same call reuse it.
+
+`--photos-dir DIR` measures a locally built Photos app against the live server: requests
+for `/apps/photos/js/...` and `/apps/photos/css/...` are answered from `DIR/js` and
+`DIR/css` (so the build must have the live app's entry names). A file missing there is
+answered 404, never fetched from the site, so two builds cannot mix; the server code
+stays the live one. The run prints `OVERRIDE served N missing M` and `result.json` has
+`photos_override` with the missing pathnames.
 
 Tests: `node --test tools/browser/nc_browser.test.mjs`.
