@@ -77,3 +77,24 @@ Then check new upstream files for references to deleted classes
 (`git grep -lE 'Classifiers\\|QueueService|FsActionService|InstallDeps|DownloadModelsService' -- lib appinfo`),
 bump `<version>` in `appinfo/info.xml` (fork major = upstream major + 100, so the
 app store never replaces the fork), and rebuild `js/` with `npm run build`.
+
+## Measuring face clustering on real embeddings
+
+`tools/faces_eval/` measures how well `python/clustering.py` puts faces in the right
+person, on a dump of a real library. Nothing is written to the database.
+
+    # as a user who can read nc_config.json (apache): dump one user's detections and titles
+    python tools/faces_eval/dump_faces.py USER --out faces.npz
+    # anywhere: hide 30% of every cluster, run the production clustering, see where they end
+    python tools/faces_eval/holdout_eval.py faces.npz --people "Title A,Title B" \
+        [--holdout 0.3] [--repeats 3] [--seed 0] [--out result.json]
+
+`--people` names clusters whose members you have checked by eye; they get their own
+rows, and their genuine/impostor distances give the verification rates (TAR at fixed
+FAR). Each hidden face ends CORRECT (its own cluster, followed through merges),
+WRONG_NAMED / WRONG_UNNAMED (another existing cluster), NEW (a cluster the run created)
+or STUCK (still unassigned). Hidden faces had already been clustered once, so the result
+is an upper bound for the faces that are unassigned today; for those only counts are
+reported. `--holdout 0` runs the clustering on the library as it is.
+
+The dump holds face embeddings and cluster titles: keep it out of the repo.
