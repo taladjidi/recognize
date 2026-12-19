@@ -645,16 +645,31 @@ async function readAsset(file) {
   }
 }
 
+// Pure: the argument of request.respond for an asset file and its bytes (null = missing).
+export function assetResponse(file, body) {
+  const headers = { 'Cache-Control': 'no-store' };
+  if (body === null) {
+    return { status: STATUS_NOT_FOUND, headers, body: '' };
+  }
+  return { status: STATUS_OK, contentType: ASSET_CONTENT_TYPES[path.extname(file)] ?? DEFAULT_CONTENT_TYPE, headers, body };
+}
+
+// Pure: `headers` unchanged when it already carries Authorization (names are lower
+// case), else a copy with the Basic header.
+export function authHeaders(headers, basic) {
+  return 'authorization' in headers ? headers : { ...headers, Authorization: `Basic ${basic}` };
+}
+
 // Answers an asset request from the local build; a missing file is a 404, never the site's.
 async function respondLocal(request, gate) {
   const file = overrideFile(request.method(), request.url(), gate.origin, gate.photosDir);
   const body = file ? await readAsset(file) : null;
-  if (body) {
+  if (body === null) {
+    gate.missing.add(new URL(request.url()).pathname);
+  } else {
     gate.served += 1;
-    return request.respond({ status: STATUS_OK, contentType: ASSET_CONTENT_TYPES[path.extname(file)] ?? DEFAULT_CONTENT_TYPE, headers: { 'Cache-Control': 'no-store' }, body });
   }
-  gate.missing.add(new URL(request.url()).pathname);
-  return request.respond({ status: STATUS_NOT_FOUND, headers: { 'Cache-Control': 'no-store' }, body: '' });
+  return request.respond(assetResponse(file, body));
 }
 
 // Lets a request through (adding the Authorization header only when the decision
@@ -669,8 +684,7 @@ async function routeRequest(request, gate) {
     return respondLocal(request, gate);
   }
   // A request that brings its own Authorization (the Recognize API's Bearer token) keeps it.
-  const addBasic = decision.auth && !('authorization' in request.headers());
-  return addBasic ? request.continue({ headers: { ...request.headers(), Authorization: `Basic ${gate.auth}` } }) : request.continue();
+  return decision.auth ? request.continue({ headers: authHeaders(request.headers(), gate.auth) }) : request.continue();
 }
 
 function launchBrowser(profileDir, host) {

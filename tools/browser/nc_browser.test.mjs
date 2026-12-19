@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { checkBase, overrideFile, parseArguments, routeDecision, parseViewport, percentile, redact, requestVerdict, stepFaults } from './nc_browser.mjs';
+import { scrollAndSample, scrollApplied } from './page_probes.mjs';
+import { assetResponse, authHeaders, checkBase, overrideFile, parseArguments, routeDecision, parseViewport, percentile, redact, requestVerdict, stepFaults } from './nc_browser.mjs';
 
 const BASE = 'https://aladjidi.xyz';
 
@@ -139,4 +140,53 @@ test('overrideFile is null for everything else', () => {
 
 test('parseArguments: --photos-dir without js/ is a usage error', () => {
   assert.match(parseArguments(['--scenario', 'faces', '--photos-dir', '/nonexistent']).error, /--photos-dir/);
+});
+
+test('authHeaders adds Basic, but keeps a request that brings its own Authorization', () => {
+  assert.deepEqual(authHeaders({ accept: '*/*' }, 'QUJD'), { accept: '*/*', Authorization: 'Basic QUJD' });
+  const own = { authorization: 'Bearer t' };
+  assert.equal(authHeaders(own, 'QUJD'), own);
+});
+
+test('assetResponse: content type by extension, 404 for a null body, no-store always', () => {
+  const body = Buffer.from('x');
+  assert.deepEqual(assetResponse('/d/js/a.mjs', body), { status: 200, contentType: 'text/javascript', headers: { 'Cache-Control': 'no-store' }, body });
+  assert.equal(assetResponse('/d/css/a.css', body).contentType, 'text/css');
+  assert.equal(assetResponse('/d/js/a.bin', body).contentType, 'application/octet-stream');
+  assert.deepEqual(assetResponse('/d/js/gone.mjs', null), { status: 404, headers: { 'Cache-Control': 'no-store' }, body: '' });
+});
+
+test('overrideFile: a sibling directory sharing the prefix is not inside js/', () => {
+  assert.equal(overrideFile('GET', `${BASE}/apps/photos/js/..%2fjs-evil/x.mjs`, BASE, DIR), null);
+});
+
+const SCROLL_INCREMENTS = 12;
+const SCROLL_TOTAL = 1080;
+const SCROLL_WINDOW_MS = 1500;
+
+// Runs scrollAndSample under a fake rAF ticking every frameMs; returns what it saw.
+async function sampleAt(frameMs) {
+  const tops = [];
+  let now = 0;
+  const saved = { raf: globalThis.requestAnimationFrame, document: globalThis.document, window: globalThis.window };
+  globalThis.requestAnimationFrame = (cb) => setImmediate(() => cb((now += frameMs)));
+  globalThis.document = { querySelector: () => ({ scrollBy: (o) => tops.push(o.top) }) };
+  globalThis.window = { __ncBench: {} };
+  try {
+    const result = await scrollAndSample('main', SCROLL_TOTAL, SCROLL_INCREMENTS, SCROLL_WINDOW_MS);
+    return { tops, result, applied: scrollApplied() };
+  } finally {
+    Object.assign(globalThis, { requestAnimationFrame: saved.raf, document: saved.document, window: saved.window });
+  }
+}
+
+test('scrollAndSample applies every increment at 5 and at 60 frames per second', async () => {
+  for (const frameMs of [200, 1000 / 60]) {
+    const { tops, result, applied } = await sampleAt(frameMs);
+    const moves = tops.filter((top) => top !== 0);
+    assert.equal(moves.length, SCROLL_INCREMENTS, `${frameMs} ms frames`);
+    assert.ok(Math.abs(moves.reduce((a, b) => a + b, 0) - SCROLL_TOTAL) < 1e-6);
+    assert.equal(applied, true);
+    assert.ok(result.elapsed >= SCROLL_WINDOW_MS);
+  }
 });
