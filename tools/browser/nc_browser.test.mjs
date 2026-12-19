@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { scrollAndSample, scrollApplied } from './page_probes.mjs';
-import { assetResponse, authHeaders, checkBase, contentShown, noteShown, overrideFile, parseArguments, routeDecision, parseViewport, percentile, redact, requestVerdict, stepFaults } from './nc_browser.mjs';
+import { assetResponse, overrideFaults, authHeaders, checkBase, contentShown, noteShown, overrideFile, parseArguments, routeDecision, parseViewport, percentile, redact, requestVerdict, stepFaults } from './nc_browser.mjs';
 
 const BASE = 'https://aladjidi.xyz';
 
@@ -186,6 +186,12 @@ test('assetResponse: content type by extension, 404 for a null body, no-store al
   assert.equal(assetResponse('/d/css/a.css', body).contentType, 'text/css');
   assert.equal(assetResponse('/d/js/a.bin', body).contentType, 'application/octet-stream');
   assert.deepEqual(assetResponse('/d/js/gone.mjs', null), { status: 404, headers: { 'Cache-Control': 'no-store' }, body: '' });
+});
+
+test('overrideFaults: none unless a local-build run served no file', () => {
+  assert.deepEqual(overrideFaults(undefined), []);
+  assert.deepEqual(overrideFaults({ served: 3, missing: [] }), []);
+  assert.equal(overrideFaults({ served: 0, missing: [] }).length, 1);
 });
 
 test('overrideFile: a sibling directory sharing the prefix is not inside js/', () => {

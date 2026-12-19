@@ -130,6 +130,6 @@ have the live app's entry names). A file missing there is answered 404, never
 fetched from the site, so two builds cannot mix; the server code stays the live one.
 The run prints `OVERRIDE served N missing M` and `result.json` has `photos_override`
 with the missing pathnames. `served 0` means nothing was replaced and the run measured
-the deployed app.
+the deployed app: it ends as a fault (exit 3).
 
 Tests: `node --test tools/browser/nc_browser.test.mjs`.

@@ -79,7 +79,7 @@ const USAGE = `usage: node tools/browser/nc_browser.mjs --scenario ${SCENARIO_NA
 --photos-dir serves DIR/js and DIR/css for /apps/photos/ and /extra-apps/photos/ (a local
   Photos build); a file missing there is a 404, never fetched from the site.
 Read-only: requests with a method outside ${READ_METHODS.join(', ')}, or to another origin, are blocked and listed.
-Exit: 0 clean, 1 login/reach failure, 2 bad arguments, 3 faults (blank tiles, timeouts, failed requests, page errors, step faults).`;
+Exit: 0 clean, 1 login/reach failure, 2 bad arguments, 3 faults (blank tiles, timeouts, failed requests, page errors, step faults, a local build that served no file).`;
 
 const OPTIONS = {
   scenario: { type: 'string' },
@@ -688,6 +688,11 @@ async function readAsset(file) {
   }
 }
 
+// Pure: the faults of a local-build run. One that served no file did not measure the build.
+export function overrideFaults(override) {
+  return override && override.served === 0 ? ['--photos-dir served no file: the local build was not measured'] : [];
+}
+
 // Pure: the argument of request.respond for an asset file and its bytes (null = missing).
 export function assetResponse(file, body) {
   const headers = { 'Cache-Control': 'no-store' };
@@ -873,17 +878,20 @@ function finish(dir, report, secrets) {
 }
 
 function printOverride(report, secrets) {
-  if (report.photos_override) {
-    emit(`OVERRIDE served ${report.photos_override.served} missing ${report.photos_override.missing.length}`, secrets);
+  if (!report.photos_override) {
+    return 0;
   }
+  emit(`OVERRIDE served ${report.photos_override.served} missing ${report.photos_override.missing.length}`, secrets);
+  const faults = overrideFaults(report.photos_override);
+  faults.forEach((fault) => emit(`FAULT override: ${fault}`, secrets));
+  return faults.length;
 }
 
 async function execute(parsed, dir, report, token, secrets) {
   try {
     report.nextcloud_version = await fetchNextcloudVersion(parsed.args.base);
     await runAll(parsed, token, dir, report, secrets);
-    const faults = printFaults(report.runs, secrets);
-    printOverride(report, secrets);
+    const faults = printFaults(report.runs, secrets) + printOverride(report, secrets);
     blockedSummary(report.runs).forEach((line) => emit(line, secrets));
     return faults > 0 ? EXIT_FAULT : EXIT_OK;
   } catch (err) {
