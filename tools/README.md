@@ -124,10 +124,12 @@ replaced by a stub and the service worker is bypassed, so repeat visits use the 
 cache only. Run 1 starts with an empty profile; later runs of the same call reuse it.
 
 `--photos-dir DIR` measures a locally built Photos app against the live server: requests
-for `/apps/photos/js/...` and `/apps/photos/css/...` are answered from `DIR/js` and
-`DIR/css` (so the build must have the live app's entry names). A file missing there is
-answered 404, never fetched from the site, so two builds cannot mix; the server code
-stays the live one. The run prints `OVERRIDE served N missing M` and `result.json` has
-`photos_override` with the missing pathnames.
+for `/apps/photos/js|css/...` and `/extra-apps/photos/js|css/...` (an app installed
+outside the server root) are answered from `DIR/js` and `DIR/css` (so the build must
+have the live app's entry names). A file missing there is answered 404, never
+fetched from the site, so two builds cannot mix; the server code stays the live one.
+The run prints `OVERRIDE served N missing M` and `result.json` has `photos_override`
+with the missing pathnames. `served 0` means nothing was replaced and the run measured
+the deployed app.
 
 Tests: `node --test tools/browser/nc_browser.test.mjs`.

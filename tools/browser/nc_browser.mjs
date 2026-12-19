@@ -44,7 +44,8 @@ const REASON_POPUP = 'block-popup';
 const REASON_WEBSOCKET = 'block-websocket';
 const DEAD_PROXY = 'http://127.0.0.1:9'; // discard port: nothing listens, every non-base host is unreachable
 const LOOPBACK_RULE = '<-loopback>'; // removes Chromium's implicit proxy bypass for loopback
-const PHOTOS_ASSET_PATTERN = /^\/apps\/photos\/(js|css)\/(.+)$/; // assets served from --photos-dir
+// Assets served from --photos-dir. An app outside the server root (apps_paths) is under /extra-apps/.
+const PHOTOS_ASSET_PATTERN = /^\/(?:extra-)?apps\/photos\/(js|css)\/(.+)$/;
 const ASSET_CONTENT_TYPES = { '.mjs': 'text/javascript', '.js': 'text/javascript', '.css': 'text/css', '.map': 'application/json', '.json': 'application/json', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' };
 const DEFAULT_CONTENT_TYPE = 'application/octet-stream';
 const STATUS_OK = 200; // HTTP
@@ -75,8 +76,8 @@ const USAGE = `usage: node tools/browser/nc_browser.mjs --scenario ${SCENARIO_NA
   Network.setBlockedURLs wants; not regexes): '*' matches any run of characters;
   separate several with commas,
   e.g. --block 'https://aladjidi.xyz/apps/photos/api/v1/preview/*'.
---photos-dir serves DIR/js and DIR/css as /apps/photos/js and /apps/photos/css (a local Photos
-  build); a file missing there is a 404, never fetched from the site.
+--photos-dir serves DIR/js and DIR/css for /apps/photos/ and /extra-apps/photos/ (a local
+  Photos build); a file missing there is a 404, never fetched from the site.
 Read-only: requests with a method outside ${READ_METHODS.join(', ')}, or to another origin, are blocked and listed.
 Exit: 0 clean, 1 login/reach failure, 2 bad arguments, 3 faults (blank tiles, timeouts, failed requests, page errors, step faults).`;
 
@@ -657,7 +658,7 @@ export function routeDecision(method, url, baseOrigin) {
   return { action: 'continue', auth: !INLINE_PROTOCOLS.includes(parsed.protocol) && parsed.origin === baseOrigin, reason: verdict };
 }
 
-// True for a GET of /apps/photos/js|css/... on the base origin when `dir` is set.
+// True for a GET of /apps/photos/ or /extra-apps/photos/ js|css/... on the base origin when `dir` is set.
 export function isPhotosAsset(method, url, baseOrigin, dir) {
   const parsed = new URL(url);
   return Boolean(dir) && method.toUpperCase() === 'GET' && parsed.origin === baseOrigin && PHOTOS_ASSET_PATTERN.test(parsed.pathname);

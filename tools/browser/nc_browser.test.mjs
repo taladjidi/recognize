@@ -157,12 +157,15 @@ const DIR = '/srv/photos';
 test('overrideFile maps js (query ignored) and css to the directory', () => {
   assert.equal(overrideFile('GET', `${BASE}/apps/photos/js/photos-main.mjs?v=1`, BASE, DIR), '/srv/photos/js/photos-main.mjs');
   assert.equal(overrideFile('GET', `${BASE}/apps/photos/css/photos-main.css`, BASE, DIR), '/srv/photos/css/photos-main.css');
+  assert.equal(overrideFile('GET', `${BASE}/extra-apps/photos/js/photos-main.mjs?v=1`, BASE, DIR), '/srv/photos/js/photos-main.mjs');
+  assert.equal(overrideFile('GET', `${BASE}/extra-apps/photos/css/photos-main.css`, BASE, DIR), '/srv/photos/css/photos-main.css');
 });
 
 test('overrideFile is null for everything else', () => {
   assert.equal(overrideFile('POST', `${BASE}/apps/photos/js/a.mjs`, BASE, DIR), null);
   assert.equal(overrideFile('GET', 'https://example.com/apps/photos/js/a.mjs', BASE, DIR), null);
   assert.equal(overrideFile('GET', `${BASE}/apps/photos/img/x.svg`, BASE, DIR), null);
+  assert.equal(overrideFile('GET', `${BASE}/other-apps/photos/js/a.mjs`, BASE, DIR), null);
   assert.equal(overrideFile('GET', `${BASE}/apps/photos/js/..%2f..%2fappinfo/info.xml`, BASE, DIR), null);
   assert.equal(overrideFile('GET', `${BASE}/apps/photos/js/a.mjs`, BASE, undefined), null);
 });
