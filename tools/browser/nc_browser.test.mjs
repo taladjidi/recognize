@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { scrollAndSample, scrollApplied } from './page_probes.mjs';
-import { assetResponse, authHeaders, checkBase, overrideFile, parseArguments, routeDecision, parseViewport, percentile, redact, requestVerdict, stepFaults } from './nc_browser.mjs';
+import { assetResponse, authHeaders, checkBase, contentShown, noteShown, overrideFile, parseArguments, routeDecision, parseViewport, percentile, redact, requestVerdict, stepFaults } from './nc_browser.mjs';
 
 const BASE = 'https://aladjidi.xyz';
 
@@ -75,6 +75,35 @@ test('stepFaults: each fault kind is reported', () => {
   assert.match(stepFaults(check)[0], /check viewer_open is false/);
   assert.match(stepFaults(timeout)[0], /timed out/);
   assert.deepEqual(stepFaults(fault), ['viewer not open']);
+});
+
+test('contentShown needs ready and every in-view tile loaded', () => {
+  assert.equal(contentShown(true, null), true);
+  assert.equal(contentShown(false, null), false);
+  assert.equal(contentShown(true, { visible: 0, loaded: 0 }), false);
+  assert.equal(contentShown(true, { visible: 10, loaded: 9 }), false);
+  assert.equal(contentShown(true, { visible: 10, loaded: 10 }), true);
+  assert.equal(contentShown(false, { visible: 10, loaded: 10 }), false);
+});
+
+test('noteShown records each time once', () => {
+  const probe = { firstTileAt: null, shownAt: null };
+  noteShown(probe, { visible: 10, loaded: 1 }, false, 100);
+  assert.deepEqual(probe, { firstTileAt: 100, shownAt: null });
+  noteShown(probe, { visible: 10, loaded: 10 }, true, 300);
+  assert.deepEqual(probe, { firstTileAt: 100, shownAt: 300 });
+  noteShown(probe, { visible: 10, loaded: 10 }, true, 500);
+  assert.deepEqual(probe, { firstTileAt: 100, shownAt: 300 });
+  const bare = { firstTileAt: null, shownAt: null };
+  noteShown(bare, null, true, 200);
+  assert.deepEqual(bare, { firstTileAt: null, shownAt: 200 });
+});
+
+test('stepFaults: the shown limit', () => {
+  assert.match(stepFaults({ ...cleanStep(), shown_ms: 1200, shown_limit_ms: 1000 })[0], /shown after 1200 ms, limit 1000 ms/);
+  assert.match(stepFaults({ ...cleanStep(), shown_ms: null, shown_limit_ms: 1000 })[0], /never shown, limit 1000 ms/);
+  assert.deepEqual(stepFaults({ ...cleanStep(), shown_ms: 1000, shown_limit_ms: 1000 }), []);
+  assert.deepEqual(stepFaults({ ...cleanStep(), shown_ms: 5000, shown_limit_ms: null }), []);
 });
 
 test('parseArguments accepts a valid command line', () => {

@@ -20,6 +20,7 @@ const NO_IMG_GRACE_MS = 2000; // ms after settling before tiles are judged blank
 const POLL_INTERVAL_MS = 50; // ms between settle checks
 const FRAME_SLOW_MS = 50; // ms, a frame slower than this counts in over_50ms
 const MS_PER_SECOND = 1000; // ms
+const SHOWN_LIMIT_MS = 1000; // ms from the start of a step to its content shown; the user's target (2026-12-19)
 // Output shaping.
 const SLOWEST_COUNT = 10; // requests listed per step
 const BYTES_PER_MB = 1048576; // bytes
@@ -307,18 +308,27 @@ async function probeTiles(ctx, grid) {
   return stats;
 }
 
+// True once the step's content is on screen: `ready` holds and every in-view tile shows its image.
+export function contentShown(ready, stats) {
+  return ready && (stats === null || (stats.visible > 0 && stats.loaded === stats.visible));
+}
+
+// Records, once each, when the first tile image and the whole content were first seen.
+export function noteShown(probe, stats, shown, nowMs) {
+  if (probe.firstTileAt === null && stats !== null && stats.loaded > 0) {
+    probe.firstTileAt = nowMs;
+  }
+  if (probe.shownAt === null && shown) {
+    probe.shownAt = nowMs;
+  }
+}
+
+// Probes on every poll, also while requests are in flight: the shown times need it.
 async function isBusy(ctx, step) {
-  if (ctx.rec.inFlight() > 0) {
-    return true;
-  }
-  if (step.ready && !(await step.ready(ctx))) {
-    return true;
-  }
-  if (!step.grid) {
-    return false;
-  }
-  const stats = await probeTiles(ctx, step.grid);
-  return stats.visible === 0 || stats.pending > 0;
+  const ready = !step.ready || (await step.ready(ctx));
+  const stats = step.grid ? await probeTiles(ctx, step.grid) : null;
+  noteShown(ctx.probe, stats, contentShown(ready, stats), Date.now());
+  return ctx.rec.inFlight() > 0 || !ready || (stats !== null && (stats.visible === 0 || stats.pending > 0));
 }
 
 // settle_ms is the time of the last network activity or busy poll, from `originMs`;
@@ -381,6 +391,20 @@ function probeSummary(ctx, step) {
   return step.grid ? { probe_ms: round1(probe.ms), probe_calls: probe.calls, tiles_in_dom: probe.tilesInDom } : {};
 }
 
+function sinceOrigin(atMs, originMs) {
+  return atMs === null ? null : round1(atMs - originMs);
+}
+
+// shown_limit_ms is null for scroll steps: they are reported, not limited.
+function shownSummary(ctx, step, originMs) {
+  const { probe } = ctx;
+  return {
+    ...(step.grid ? { first_tile_ms: sinceOrigin(probe.firstTileAt, originMs) } : {}),
+    shown_ms: sinceOrigin(probe.shownAt, originMs),
+    shown_limit_ms: step.scroll ? null : SHOWN_LIMIT_MS,
+  };
+}
+
 async function runStep(ctx, scenario, step, run, startMs) {
   const { page, rec } = ctx;
   await page.evaluate(probes.resetMetrics);
@@ -395,6 +419,7 @@ async function runStep(ctx, scenario, step, run, startMs) {
   return {
     name: step.name,
     ...settled,
+    ...shownSummary(ctx, step, originMs),
     requests: summarizeRequests(rec.finished),
     blocked: rec.blocked,
     console_errors: [...rec.errors],
@@ -432,7 +457,7 @@ async function faultResult(ctx, scenario, step, run, startMs, err) {
 async function measureStep(ctx, scenario, step, run) {
   ctx.rec.beginStep();
   ctx.framesPromise = null;
-  ctx.probe = { ms: 0, calls: 0, tilesInDom: 0 };
+  ctx.probe = { ms: 0, calls: 0, tilesInDom: 0, firstTileAt: null, shownAt: null };
   const startMs = Date.now();
   try {
     return await runStep(ctx, scenario, step, run, startMs);
@@ -444,12 +469,28 @@ async function measureStep(ctx, scenario, step, run) {
   }
 }
 
+function msOrNever(value) {
+  return value === null || value === undefined ? 'never' : value;
+}
+
 function stepLine(scenario, run, result) {
   const tiles = result.tiles ? `${result.tiles.visible} tiles, ${result.tiles.blank} blank` : 'no grid';
   const timeout = result.timed_out ? ' TIMED OUT' : '';
   const fault = result.fault ? ` FAULT ${result.fault}` : '';
+  const firstTile = 'first_tile_ms' in result ? `, first tile ${msOrNever(result.first_tile_ms)} ms` : '';
   const fps = result.frames ? `, ${result.frames.fps} fps` : '';
-  return `${scenario} ${result.name} run${run}: settle ${result.settle_ms} ms${timeout}, ${result.requests.count} requests, ${tiles}, ${result.requests.failed.length} failed, ${result.blocked.length} blocked${fps}${fault}`;
+  return `${scenario} ${result.name} run${run}: shown ${msOrNever(result.shown_ms)} ms${firstTile}, settle ${result.settle_ms} ms${timeout}, ${result.requests.count} requests, ${tiles}, ${result.requests.failed.length} failed, ${result.blocked.length} blocked${fps}${fault}`;
+}
+
+function shownFault(result) {
+  const limit = result.shown_limit_ms;
+  if (limit == null) {
+    return [];
+  }
+  if (result.shown_ms == null) {
+    return [`never shown, limit ${limit} ms`];
+  }
+  return result.shown_ms > limit ? [`shown after ${result.shown_ms} ms, limit ${limit} ms`] : [];
 }
 
 export function stepFaults(result) {
@@ -459,6 +500,7 @@ export function stepFaults(result) {
   return [
     ...(result.fault ? [result.fault] : []),
     ...(result.timed_out ? [`timed out after ${STEP_TIMEOUT_MS} ms`] : []),
+    ...shownFault(result),
     ...(blank > 0 ? [`${blank} of ${result.tiles.visible} visible tiles blank`] : []),
     ...(failed.length > 0 ? [`${failed.length} failed requests, first: ${failed[0].path} ${failed[0].error ?? failed[0].status}`] : []),
     ...(result.page_errors ?? []).map((text) => `page error: ${text}`),
