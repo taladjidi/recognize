@@ -80,12 +80,16 @@ export function scrollApplied() {
 // loaded (decoded and shown), pending (still loading), failed (finished, no pixels),
 // no_img (no <img> at all), hidden (decoded but not shown). visible is their sum.
 // probe_ms is this call's own duration; tiles_in_dom counts all tile elements.
-export function tileStats(tileSelector, clipSelector) {
+// While the kept copy is in the page the stats are those of the copy, which is what
+// is on screen; kept says so.
+export function tileStats(tileSelector, clipSelector, keptSelector) {
   const startedAt = performance.now();
-  const clipEl = document.querySelector(clipSelector);
+  const kept = document.querySelector(keptSelector);
+  const scope = kept ?? document;
+  const clipEl = scope.querySelector(clipSelector);
   const clip = clipEl ? clipEl.getBoundingClientRect() : { top: 0, bottom: innerHeight, left: 0, right: innerWidth };
   const stats = { visible: 0, loaded: 0, pending: 0, failed: 0, no_img: 0, hidden: 0 };
-  const tiles = document.querySelectorAll(tileSelector);
+  const tiles = scope.querySelectorAll(tileSelector);
   for (const tile of tiles) {
     const r = tile.getBoundingClientRect();
     const inView = r.width > 0 && r.height > 0 && r.bottom > clip.top && r.top < clip.bottom && r.right > clip.left && r.left < clip.right;
@@ -102,7 +106,7 @@ export function tileStats(tileSelector, clipSelector) {
     stats.failed += inView && finished && img.naturalWidth === 0 ? 1 : 0;
     stats.no_img += inView && !img ? 1 : 0;
   }
-  return { ...stats, tiles_in_dom: tiles.length, probe_ms: performance.now() - startedAt };
+  return { ...stats, kept: kept !== null, tiles_in_dom: tiles.length, probe_ms: performance.now() - startedAt };
 }
 
 export function isLoginPage() {

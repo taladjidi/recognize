@@ -10,6 +10,7 @@ const ROUTE_FACES = '/apps/photos/faces';
 const TILE_SELECTOR = '[data-test="media"]'; // one photo tile (timeline and person grids)
 const COVER_SELECTOR = 'a[data-test="face"]'; // one person cover in the faces view
 export const SCROLL_SELECTOR = 'main.app-content'; // the only scrolling element, also the clip box
+export const KEPT_SELECTOR = '[data-first-screen]'; // the kept copy of the app root that the Photos first-screen script shows until the live one is ready (src/services/FirstScreen.ts in the Photos fork)
 const TILE_LINK_SELECTOR = `${TILE_SELECTOR} a.file`; // clickable part of a tile
 const VIEWER_SELECTOR = '#viewer'; // viewer modal, present only while open
 const VIEWER_IMAGE_SELECTOR = '#viewer .viewer__file--active img'; // its main image
@@ -23,6 +24,7 @@ const HTTP_ERROR_MIN = 400; // first HTTP error status
 const HTTP_NO_RESPONSE = 0; // status reported when the navigation produced no response
 const SCROLL_POLL_MS = 20; // ms between checks that the last scroll increment is applied
 export const FRAME_WINDOW_MS = 1500; // ms of frame intervals recorded per scroll step
+export const KEEP_WAIT_MS = 3500; // ms a full page load step waits after its measurement, so that the Photos first-screen script keeps the screen for the next run: 3000 ms (KEEP_DELAY_MS, src/services/FirstScreen.ts in the Photos fork) plus 500 ms of margin
 
 export class FatalError extends Error {}
 
@@ -48,6 +50,11 @@ function openTimeline(ctx) {
 
 function openFaces(ctx) {
   return navigate(ctx, ROUTE_FACES);
+}
+
+// A full page load of the URL the previous step reached.
+function reopenPage(ctx) {
+  return navigate(ctx, ctx.page.url());
 }
 
 async function clickFirst(ctx, selector) {
@@ -101,7 +108,7 @@ async function viewerOpenChecks(ctx) {
 }
 
 async function viewerClosedChecks(ctx) {
-  const stats = await ctx.page.evaluate(tileStats, TILE_SELECTOR, SCROLL_SELECTOR);
+  const stats = await ctx.page.evaluate(tileStats, TILE_SELECTOR, SCROLL_SELECTOR, KEPT_SELECTOR);
   return { viewer_closed: await viewerGone(ctx), grid_after_close: stats.visible > 0 };
 }
 
@@ -109,9 +116,11 @@ function scrollSteps(count, grid) {
   return Array.from({ length: count }, (_, i) => ({ name: `scroll_${i + 1}`, action: startScroll, grid, scroll: true }));
 }
 
-const LOAD_TIMELINE = { name: 'load', action: openTimeline, grid: TILE_SELECTOR };
-const LOAD_FACES = { name: 'load', action: openFaces, grid: COVER_SELECTOR };
+// keep marks a full page load whose first screen the page keeps for the next load.
+const LOAD_TIMELINE = { name: 'load', action: openTimeline, grid: TILE_SELECTOR, keep: true };
+const LOAD_FACES = { name: 'load', action: openFaces, grid: COVER_SELECTOR, keep: true };
 const OPEN_PERSON = { name: 'open_person', action: openFirstPerson, grid: TILE_SELECTOR };
+const LOAD_PERSON = { name: 'load_person', action: reopenPage, grid: TILE_SELECTOR, keep: true };
 
 // A step: action(ctx) does the work; the runner then waits for "settled" (network
 // quiet, `ready(ctx)` true, and, when `grid` is set, tiles of that selector visible
@@ -121,6 +130,7 @@ export const SCENARIOS = {
   timeline: [LOAD_TIMELINE, ...scrollSteps(TIMELINE_SCROLL_STEPS, TILE_SELECTOR)],
   faces: [LOAD_FACES],
   cluster: [LOAD_FACES, OPEN_PERSON, ...scrollSteps(CLUSTER_SCROLL_STEPS, TILE_SELECTOR)],
+  person: [LOAD_FACES, OPEN_PERSON, LOAD_PERSON],
   viewer: [
     LOAD_FACES,
     OPEN_PERSON,

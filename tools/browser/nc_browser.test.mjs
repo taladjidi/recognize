@@ -87,16 +87,24 @@ test('contentShown needs ready and every in-view tile loaded', () => {
 });
 
 test('noteShown records each time once', () => {
-  const probe = { firstTileAt: null, shownAt: null };
+  const probe = { firstTileAt: null, shownAt: null, liveShownAt: null };
   noteShown(probe, { visible: 10, loaded: 1 }, false, 100);
-  assert.deepEqual(probe, { firstTileAt: 100, shownAt: null });
+  assert.deepEqual(probe, { firstTileAt: 100, shownAt: null, liveShownAt: null });
   noteShown(probe, { visible: 10, loaded: 10 }, true, 300);
-  assert.deepEqual(probe, { firstTileAt: 100, shownAt: 300 });
+  assert.deepEqual(probe, { firstTileAt: 100, shownAt: 300, liveShownAt: 300 });
   noteShown(probe, { visible: 10, loaded: 10 }, true, 500);
-  assert.deepEqual(probe, { firstTileAt: 100, shownAt: 300 });
-  const bare = { firstTileAt: null, shownAt: null };
+  assert.deepEqual(probe, { firstTileAt: 100, shownAt: 300, liveShownAt: 300 });
+  const bare = { firstTileAt: null, shownAt: null, liveShownAt: null };
   noteShown(bare, null, true, 200);
-  assert.deepEqual(bare, { firstTileAt: null, shownAt: 200 });
+  assert.deepEqual(bare, { firstTileAt: null, shownAt: 200, liveShownAt: 200 });
+});
+
+test('noteShown tells the kept screen from the live one', () => {
+  const probe = { firstTileAt: null, shownAt: null, liveShownAt: null };
+  noteShown(probe, { visible: 10, loaded: 10, kept: true }, true, 400);
+  assert.deepEqual(probe, { firstTileAt: 400, shownAt: 400, liveShownAt: null });
+  noteShown(probe, { visible: 10, loaded: 10, kept: false }, true, 1500);
+  assert.deepEqual(probe, { firstTileAt: 400, shownAt: 400, liveShownAt: 1500 });
 });
 
 test('stepFaults: the shown limit', () => {

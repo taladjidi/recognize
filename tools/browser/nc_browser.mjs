@@ -11,7 +11,7 @@ import { readFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { FRAME_WINDOW_MS, FatalError, SCENARIOS, SCROLL_SELECTOR, STEP_TIMEOUT_MS } from './scenarios.mjs';
+import { FRAME_WINDOW_MS, FatalError, KEPT_SELECTOR, KEEP_WAIT_MS, SCENARIOS, SCROLL_SELECTOR, STEP_TIMEOUT_MS } from './scenarios.mjs';
 import * as probes from './page_probes.mjs';
 
 // Timing, from the brief and the review spec.
@@ -302,7 +302,7 @@ function summarizeRequests(entries) {
 
 // Runs the tile probe and adds its cost to the step's probe totals.
 async function probeTiles(ctx, grid) {
-  const stats = await ctx.page.evaluate(probes.tileStats, grid, SCROLL_SELECTOR);
+  const stats = await ctx.page.evaluate(probes.tileStats, grid, SCROLL_SELECTOR, KEPT_SELECTOR);
   ctx.probe.ms += stats.probe_ms;
   ctx.probe.calls += 1;
   ctx.probe.tilesInDom = Math.max(ctx.probe.tilesInDom, stats.tiles_in_dom);
@@ -314,7 +314,8 @@ export function contentShown(ready, stats) {
   return ready && (stats === null || (stats.visible > 0 && stats.loaded === stats.visible));
 }
 
-// Records, once each, when the first tile image and the whole content were first seen.
+// Records, once each, when the first tile image and the whole content were first seen,
+// and when the content was first shown by the live app (not by a kept copy).
 export function noteShown(probe, stats, shown, nowMs) {
   if (probe.firstTileAt === null && stats !== null && stats.loaded > 0) {
     probe.firstTileAt = nowMs;
@@ -322,14 +323,18 @@ export function noteShown(probe, stats, shown, nowMs) {
   if (probe.shownAt === null && shown) {
     probe.shownAt = nowMs;
   }
+  if (probe.liveShownAt === null && shown && (stats === null || !stats.kept)) {
+    probe.liveShownAt = nowMs;
+  }
 }
 
 // Probes on every poll, also while requests are in flight: the shown times need it.
+// The page is also busy while the kept copy is up: the live app is not shown yet.
 async function isBusy(ctx, step) {
   const ready = !step.ready || (await step.ready(ctx));
   const stats = step.grid ? await probeTiles(ctx, step.grid) : null;
   noteShown(ctx.probe, stats, contentShown(ready, stats), Date.now());
-  return ctx.rec.inFlight() > 0 || !ready || (stats !== null && (stats.visible === 0 || stats.pending > 0));
+  return ctx.rec.inFlight() > 0 || !ready || (stats !== null && (stats.visible === 0 || stats.pending > 0 || stats.kept));
 }
 
 // settle_ms is the time of the last network activity or busy poll, from `originMs`;
@@ -396,12 +401,15 @@ function sinceOrigin(atMs, originMs) {
   return atMs === null ? null : round1(atMs - originMs);
 }
 
+// shown_ms is when the screen first showed its content (the kept copy counts),
+// live_shown_ms when the live app did.
 // shown_limit_ms is null for scroll steps: they are reported, not limited.
 function shownSummary(ctx, step, originMs) {
   const { probe } = ctx;
   return {
     ...(step.grid ? { first_tile_ms: sinceOrigin(probe.firstTileAt, originMs) } : {}),
     shown_ms: sinceOrigin(probe.shownAt, originMs),
+    live_shown_ms: sinceOrigin(probe.liveShownAt, originMs),
     shown_limit_ms: step.scroll ? null : SHOWN_LIMIT_MS,
   };
 }
@@ -458,7 +466,7 @@ async function faultResult(ctx, scenario, step, run, startMs, err) {
 async function measureStep(ctx, scenario, step, run) {
   ctx.rec.beginStep();
   ctx.framesPromise = null;
-  ctx.probe = { ms: 0, calls: 0, tilesInDom: 0, firstTileAt: null, shownAt: null };
+  ctx.probe = { ms: 0, calls: 0, tilesInDom: 0, firstTileAt: null, shownAt: null, liveShownAt: null };
   const startMs = Date.now();
   try {
     return await runStep(ctx, scenario, step, run, startMs);
@@ -479,8 +487,9 @@ function stepLine(scenario, run, result) {
   const timeout = result.timed_out ? ' TIMED OUT' : '';
   const fault = result.fault ? ` FAULT ${result.fault}` : '';
   const firstTile = 'first_tile_ms' in result ? `, first tile ${msOrNever(result.first_tile_ms)} ms` : '';
+  const live = result.live_shown_ms !== undefined && result.live_shown_ms !== result.shown_ms ? ` (live ${msOrNever(result.live_shown_ms)} ms)` : '';
   const fps = result.frames ? `, ${result.frames.fps} fps` : '';
-  return `${scenario} ${result.name} run${run}: shown ${msOrNever(result.shown_ms)} ms${firstTile}, settle ${result.settle_ms} ms${timeout}, ${result.requests.count} requests, ${tiles}, ${result.requests.failed.length} failed, ${result.blocked.length} blocked${fps}${fault}`;
+  return `${scenario} ${result.name} run${run}: shown ${msOrNever(result.shown_ms)} ms${live}${firstTile}, settle ${result.settle_ms} ms${timeout}, ${result.requests.count} requests, ${tiles}, ${result.requests.failed.length} failed, ${result.blocked.length} blocked${fps}${fault}`;
 }
 
 function shownFault(result) {
@@ -561,6 +570,9 @@ async function runScenario(ctx, scenario, run) {
     steps.push(result);
     if (result.fault) {
       break;
+    }
+    if (step.keep) {
+      await sleep(KEEP_WAIT_MS);
     }
   }
   await stopTrace(ctx);
