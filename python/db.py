@@ -612,19 +612,47 @@ class DB:
         )
         return self._fetchall_dicts(cur)
 
-    def get_cluster_sample(self, cluster_id: int, limit: int) -> list[dict]:
-        """Sample detections from an existing cluster (for reference during clustering)."""
+    def get_clustered_detections(self, user_id: str) -> list[dict]:
+        """Get a user's face detections that belong to a cluster (cluster_id > 0)."""
         t = self._table("recognize_face_detections")
         cur = self._execute(
             f"SELECT id, file_id, face_vector, cluster_id, threshold "
-            f"FROM {t} WHERE cluster_id = {self._ph()} LIMIT {int(limit)}",
-            (cluster_id,),
+            f"FROM {t} WHERE user_id = {self._ph()} AND cluster_id > 0",
+            (user_id,),
         )
         rows = self._fetchall_dicts(cur)
         for row in rows:
             if isinstance(row["face_vector"], str):
                 row["face_vector"] = json.loads(row["face_vector"])
         return rows
+
+    def merge_face_clusters(self, user_id: str, src_id: int, dst_id: int) -> bool:
+        """Merge cluster src into dst for a user; False (nothing changed) unless both rows exist
+        and src has no title. Detections the user removed (threshold > 0) are unclustered
+        instead of moved. Caller commits."""
+        td = self._table("recognize_face_detections")
+        tc = self._table("recognize_face_clusters")
+        p = self._ph()
+        cur = self._execute(
+            f"SELECT id, title FROM {tc} WHERE user_id = {p} AND id IN ({p}, {p})",
+            (user_id, src_id, dst_id),
+        )
+        titles = {row["id"]: row["title"] for row in self._fetchall_dicts(cur)}
+        if src_id not in titles or dst_id not in titles or titles[src_id]:
+            return False
+        self._execute(
+            f"UPDATE {td} SET cluster_id = NULL WHERE user_id = {p} "
+            f"AND cluster_id IN ({p}, {p}) AND threshold > 0",
+            (user_id, src_id, dst_id),
+        )
+        self._execute(
+            f"UPDATE {td} SET cluster_id = {p} WHERE cluster_id = {p} AND user_id = {p}",
+            (dst_id, src_id, user_id),
+        )
+        self._execute(
+            f"DELETE FROM {tc} WHERE id = {p} AND user_id = {p}", (src_id, user_id),
+        )
+        return True
 
     def get_unclustered_detections(self, user_id: str, min_size: float = 0.0) -> list[dict]:
         """Get face detections that have never been clustered (cluster_id IS NULL)."""
