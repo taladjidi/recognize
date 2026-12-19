@@ -1,13 +1,15 @@
 OC.L10N.register(
     "recognize",
     {
+    "Categories" : "Катэгорыі",
+    "Images" : "Відарысы",
+    "Videos" : "Відэа",
     "Failed to save settings" : "Не ўдалося захаваць налады",
     "never" : "ніколі",
     "{time} ago" : "{time} таму",
     "Status" : "Статус",
     "Face recognition" : "Распазнаванне твараў",
     "Face recognition:" : "Распазнаванне твараў:",
-    "Reset" : "Скінуць",
     "FFMPEG" : "FFMPEG",
     "Cat" : "Кот",
     "Animal" : "Жывёла",

@@ -130,7 +130,7 @@ if ($realMapper) {
 			},
 		];
 		$db = mock(\OCP\IDBConnection::class, ['getQueryBuilder' => fn () => $qb]);
-		$call(new \OCA\Recognize\Db\FaceDetectionMapper($db, mock(\OCP\IConfig::class)));
+		$call(new \OCA\Recognize\Db\FaceDetectionMapper($db, mock(\OCP\IConfig::class), mock(\OCP\EventDispatcher\IEventDispatcher::class)));
 		return $where;
 	};
 	check('findByFileIdWithTitle filters on the given user', in_array('eq(d.user_id, param:"alice")', $conditions(fn ($m) => $m->findByFileIdWithTitle(9, 'alice')), true));
@@ -200,7 +200,7 @@ function controller(array $params, array $mapperOn = [], bool $sensitive = true,
 	$admins = mock(\OCP\IGroup::class, ['getUsers' => fn () => [
 		mock(\OCP\IUser::class, ['getUID' => fn () => 'zed']), mock(\OCP\IUser::class, ['getUID' => fn () => 'admin1'])]]);
 	$groups = mock(\OCP\IGroupManager::class, ['get' => fn ($g) => $g === 'admin' ? $admins : null]);
-	$c = new InternalController('recognize', $request, new \OCA\Recognize\Service\TagManager($systemTags, $objectMapper),
+	$c = new InternalController('recognize', $request, new \OCA\Recognize\Service\TagManager($systemTags, $objectMapper, mock(\OCP\EventDispatcher\IEventDispatcher::class)),
 		$mapper, $appConfig, mock(\Psr\Log\LoggerInterface::class), $db, $users, $groups);
 	return [$c, $mapper, $db, $objectMapper, $appConfig, $systemTags];
 }
@@ -284,7 +284,7 @@ function crawl(callable $files, callable $upsert): ?array {
 	$pending->on['upsert'] = $upsert;
 	$job = new \OCA\Recognize\BackgroundJobs\StorageCrawlJob(mock(\OCP\AppFramework\Utility\ITimeFactory::class),
 		new \OCA\Recognize\Service\Logger(), $jobList, $storage, $pending,
-		new \OCA\Recognize\Service\TagManager(mock(\OCP\SystemTag\ISystemTagManager::class), mock(\OCP\SystemTag\ISystemTagObjectMapper::class)));
+		new \OCA\Recognize\Service\TagManager(mock(\OCP\SystemTag\ISystemTagManager::class), mock(\OCP\SystemTag\ISystemTagObjectMapper::class), mock(\OCP\EventDispatcher\IEventDispatcher::class)));
 	$run = new ReflectionMethod($job, 'run');
 	try {
 		$run->invoke($job, ['storage_id' => 3, 'root_id' => 4, 'override_root' => 5, 'last_file_id' => 100, 'models' => ['faces'], 'skip_tagged' => false]);
@@ -319,7 +319,7 @@ $systemTags = mock(\OCP\SystemTag\ISystemTagManager::class, [
 	'getAllTags' => fn () => array_values($tags),
 	'getTag' => fn ($name) => $tags[$name] ?? throw new \OCP\SystemTag\TagNotFoundException(),
 ]);
-(new \OCA\Recognize\Service\TagManager($systemTags, mock(\OCP\SystemTag\ISystemTagObjectMapper::class, ['getObjectIdsForTags' => fn () => []])))->removeEmptyTags();
+(new \OCA\Recognize\Service\TagManager($systemTags, mock(\OCP\SystemTag\ISystemTagObjectMapper::class, ['getObjectIdsForTags' => fn () => []]), mock(\OCP\EventDispatcher\IEventDispatcher::class)))->removeEmptyTags();
 check('removeEmptyTags deletes the empty classifier tag and not the user tag', array_map(fn ($c) => $c[1][0], $systemTags->called('deleteTags')) === ['0']);
 
 // --- 5. DAV nodes: ownership and guards --------------------------------------

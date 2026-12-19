@@ -12,6 +12,10 @@ on:
       - main
       - stable*
 
+concurrency:
+  group: files-scan-test-${{ github.head_ref || github.run_id }}
+  cancel-in-progress: true
+
 env:
   APP_NAME: recognize
 
@@ -23,9 +27,9 @@ jobs:
       # do not stop on another job's failure
       fail-fast: false
       matrix:
-        php-versions: ['8.2']
+        php-versions: ['8.3']
         databases: ['sqlite', 'mysql', 'pgsql']
-        server-versions: ['master']
+        server-versions: ['stable35']
 
     name: Test files:scan command on ${{ matrix.databases }}-${{ matrix.server-versions }}
 
@@ -133,7 +137,7 @@ jobs:
       - name: Set imagenet.enabled and concurrency.enabled
         run: |
           ./occ config:app:set --value true recognize imagenet.enabled
-          ./occ config:app:set --value true recognize concurrency.enabled
+          ./occ config:app:set --lazy --value true recognize concurrency.enabled
 
       - name: Run scan
         env:

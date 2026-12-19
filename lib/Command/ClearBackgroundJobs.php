@@ -7,23 +7,21 @@
 declare(strict_types=1);
 namespace OCA\Recognize\Command;
 
-use OCA\Recognize\BackgroundJobs\SchedulerJob;
-use OCA\Recognize\BackgroundJobs\StorageCrawlJob;
-use OCP\BackgroundJob\IJobList;
+use OCA\Recognize\Service\BackgroundJobService;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Output\OutputInterface;
 
 final class ClearBackgroundJobs extends Command {
-	private IJobList $jobList;
 	private LoggerInterface $logger;
 	
+	private BackgroundJobService $jobs;
 
-	public function __construct(IJobList $jobList, LoggerInterface $logger) {
+	public function __construct(LoggerInterface $logger, BackgroundJobService $jobs) {
 		parent::__construct();
-		$this->jobList = $jobList;
 		$this->logger = $logger;
+		$this->jobs = $jobs;
 	}
 
 	/**
@@ -46,12 +44,7 @@ final class ClearBackgroundJobs extends Command {
 	 */
 	protected function execute(InputInterface $input, OutputInterface $output): int {
 		try {
-			// TensorFlow-era jobs: the classes are gone, so purge by name.
-			foreach (Constants::LEGACY_JOB_CLASSES as $legacy) {
-				$this->jobList->remove($legacy);
-			}
-			$this->jobList->remove(SchedulerJob::class);
-			$this->jobList->remove(StorageCrawlJob::class);
+			$this->jobs->clearAllJobs();
 		} catch (\Exception $ex) {
 			$output->writeln('<error>Failed to clear background jobs</error>');
 			$output->writeln($ex->getMessage());

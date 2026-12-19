@@ -72,7 +72,7 @@ class ClassifierTest extends TestCase {
 
 	public function setUp(): void {
 		parent::setUp();
-		$this->rootFolder = \OC::$server->getRootFolder();
+		$this->rootFolder = \OCP\Server::get(IRootFolder::class);
 		$this->userFolder = $this->loginAndGetUserFolder(self::TEST_USER1);
 		$this->faceDetectionMapper = \OC::$server->get(FaceDetectionMapper::class);
 		$logger = \OC::$server->get(Logger::class);
@@ -395,7 +395,7 @@ class ClassifierTest extends TestCase {
 	}
 
 	public function testLandmarksPipeline() : void {
-		if ($this->config->getAppValueString('tensorflow.purejs', 'false') === 'true') {
+		if ($this->config->getAppValueString('tensorflow.purejs', 'false', lazy: true) === 'true') {
 			// landmarks will fail with purejs/WASM mode, sadly, because we use a worse imagenet model in WASM mode
 			self::markTestSkipped();
 		}
@@ -445,6 +445,10 @@ class ClassifierTest extends TestCase {
 
 		list($classifier, ) = $this->jobList->getJobs(ClassifyImagenetJob::class, 1, 0);
 		$classifier->start($this->jobList);
+
+		self::assertCount(0,
+			$this->queue->getFromQueue(ImagenetClassifier::MODEL_NAME, $storageId, $rootId, 100),
+			'imagenet queue should be empty after classifying an image that is forwarded to landmarks');
 
 		self::assertTrue($this->jobList->has(ClassifyLandmarksJob::class, [
 			'storageId' => $storageId,
@@ -582,7 +586,7 @@ class ClassifierTest extends TestCase {
 	 * @throws \Psr\Container\NotFoundExceptionInterface
 	 */
 	public function testMovinetPipeline(string $ignoreFileName) : void {
-		if ($this->config->getAppValueString('tensorflow.purejs', 'false') === 'true') {
+		if ($this->config->getAppValueString('tensorflow.purejs', 'false', lazy: true) === 'true') {
 			// Cannot run musicnn with purejs/WASM mode
 			self::markTestSkipped();
 		}
@@ -664,7 +668,7 @@ class ClassifierTest extends TestCase {
 	 * @throws \Psr\Container\NotFoundExceptionInterface
 	 */
 	public function testMusicnnPipeline(string $ignoreFileName) : void {
-		if ($this->config->getAppValueString('tensorflow.purejs', 'false') === 'true') {
+		if ($this->config->getAppValueString('tensorflow.purejs', 'false', lazy: true) === 'true') {
 			// Cannot run musicnn with purejs/WASM mode
 			self::markTestSkipped();
 		}
@@ -736,7 +740,7 @@ class ClassifierTest extends TestCase {
 	 * @throws \OCP\Files\NotPermittedException
 	 */
 	public function testClassifier($file, $model, $tag) : void {
-		if ($this->config->getAppValueString('tensorflow.purejs', 'false') === 'true' && in_array($model, ['movinet', 'musicnn'])) {
+		if ($this->config->getAppValueString('tensorflow.purejs', 'false', lazy: true) === 'true' && in_array($model, ['movinet', 'musicnn'])) {
 			// Cannot run musicnn/movinet with purejs/WASM mode
 			self::markTestSkipped();
 		}

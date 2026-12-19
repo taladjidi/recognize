@@ -59,3 +59,21 @@ Re-queuing a rotated photo that already has detections does not fix it:
 inserts nothing, so the old sideways boxes stay. This tool is the way to fix those.
 Files listed as "needs review" have a new face overlapping a named or removed one that
 did not match it; nothing was inserted there, so check them by hand.
+
+## Syncing with upstream
+
+`tools/sync-upstream.sh` merges the upstream stable branch whose `info.xml` range
+covers the server's Nextcloud major (read from `/usr/share/nextcloud/version.php`).
+It adds the `upstream` remote if missing and fetches it.
+
+    tools/sync-upstream.sh --dry-run   # count new commits, list conflicts; no refs or files change
+    tools/sync-upstream.sh             # clean tree only: branch sync/upstream-<branch>-<date>, merge
+
+Conflicts on files this fork deleted (the Node/TFJS classifiers, the PHP queue,
+InstallDeps, model download) are resolved by keeping them deleted, one line each.
+rerere is enabled, so hand resolutions recorded once are replayed. If conflicts
+remain, the script lists them and exits 2: resolve, `git add`, `git commit`.
+Then check new upstream files for references to deleted classes
+(`git grep -lE 'Classifiers\\|QueueService|FsActionService|InstallDeps|DownloadModelsService' -- lib appinfo`),
+bump `<version>` in `appinfo/info.xml` (fork major = upstream major + 100, so the
+app store never replaces the fork), and rebuild `js/` with `npm run build`.

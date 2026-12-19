@@ -1,12 +1,15 @@
 OC.L10N.register(
     "recognize",
     {
+    "Categories" : "Kategorioj",
+    "Images" : "Bildoj",
+    "Videos" : "Videaĵoj",
     "Failed to load settings" : "Ŝargo de agordoj malsukcesis",
     "Failed to save settings" : "Konservo de agordoj malsukcesis",
     "never" : "neniam",
     "{time} ago" : "antaŭ {time}",
     "Status" : "Stato",
-    "Reset" : "Restarigi",
+    "Background jobs" : "Fonaj taskoj",
     "People" : "Homoj",
     "Dog" : "Hundo",
     "Music" : "Muziko",

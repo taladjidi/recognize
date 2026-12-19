@@ -38,7 +38,33 @@
 				</p>
 			</template>
 		</NcSettingsSection>
+		<NcSettingsSection :name="t('recognize', 'How Recognize works')"
+			:description="t('recognize', 'Files go through several stages before tags or people show up. The status boxes in the sections below refer to these stages.')">
+			<ol class="recognize-steps">
+				<li>
+					<strong>{{ t('recognize', 'Queued files') }}</strong><br>
+					{{ t('recognize', 'When a file is uploaded, changed or renamed, Recognize records it as waiting to be processed. Files that already existed when you enabled a classifier are added by a crawl that runs once in background jobs. The number of queued files is the number of files waiting for the background service.') }}
+				</li>
+				<li>
+					<strong>{{ t('recognize', 'Background jobs') }}</strong><br>
+					{{ t('recognize', 'Nextcloud background jobs only crawl storages to record existing files. They do not classify anything, so "Scheduled background jobs" is zero once the crawl is done.') }}
+				</li>
+				<li>
+					<strong>{{ t('recognize', 'Classification') }}</strong><br>
+					{{ t('recognize', 'The Recognize background service, which runs outside Nextcloud, takes the waiting files and runs the machine learning models on them with ONNX Runtime.') }}
+					{{ t('recognize', 'Object, landmark, music genre and action results are stored as tags on the file. Detected faces are stored separately for the next step.') }}
+				</li>
+				<li>
+					<strong>{{ t('recognize', 'Face clustering') }}</strong><br>
+					{{ t('recognize', 'The background service also groups each user\'s detected faces into people, which then show up in the Photos app. Clustering only starts once a user has at least 120 detected faces. "Faces left to cluster" counts detected faces that have not been assigned to a person yet.') }}
+				</li>
+			</ol>
+		</NcSettingsSection>
 		<NcSettingsSection :name="t('recognize', 'Face recognition')">
+			<NcNoteCard v-if="faceEmbeddingMismatch" type="warning">
+				{{ t('recognize', 'The existing face detections were created by a different face recognition model than the one the background service uses. Faces detected by the two models cannot be grouped into the same people.') }}
+				{{ t('recognize', 'Use "Reset faces" below and then "Rescan all files" to detect all faces again. Note that this deletes all people and the names users have given them.') }}
+			</NcNoteCard>
 			<template v-if="settings['faces.enabled']">
 				<NcNoteCard v-if="settings['faces.status'] === true" show-alert type="success">
 					{{ t('recognize', 'Face recognition is working. ') }}
@@ -58,15 +84,15 @@
 				</NcNoteCard>
 			</template>
 			<p>
-				<NcCheckboxRadioSwitch :checked.sync="settings['faces.enabled']" type="switch" @update:checked="onChange">
+				<NcCheckboxRadioSwitch v-model="settings['faces.enabled']" type="switch" @update:model-value="onChange">
 					{{ t('recognize', 'Enable face recognition (groups photos by faces that appear in them; UI is in the photos app)') }}
 				</NcCheckboxRadioSwitch>
 				<NcTextField :disabled="!settings['faces.enabled']"
-					:value.sync="settings['faces.batchSize']"
+					v-model="settings['faces.batchSize']"
 					:label-visible="true"
 					:label="t('recognize', 'The number of files to process per job run (A job will be scheduled every 5 minutes; For normal operation ~500 or more, in WASM mode ~50 is recommended)')"
 					:title="t('recognize', 'The number of files to process per job run (A job will be scheduled every 5 minutes; For normal operation ~500 or more, in WASM mode ~50 is recommended)')"
-					@update:value="onChange" />
+					@update:model-value="onChange" />
 			</p>
 		</NcSettingsSection>
 		<NcSettingsSection :name="t('recognize', 'Object detection & landmark recognition')">
@@ -100,30 +126,30 @@
 			</template>
 
 			<p>
-				<NcCheckboxRadioSwitch :checked.sync="settings['imagenet.enabled']" type="switch" @update:checked="onChange">
+				<NcCheckboxRadioSwitch v-model="settings['imagenet.enabled']" type="switch" @update:model-value="onChange">
 					{{ t('recognize', 'Enable object recognition (e.g. food, vehicles, landscapes)') }}
 				</NcCheckboxRadioSwitch>
 				<NcTextField :disabled="!settings['imagenet.enabled']"
-					:value.sync="settings['imagenet.batchSize']"
+					v-model="settings['imagenet.batchSize']"
 					:label-visible="true"
 					:label="t('recognize', 'The number of files to process per job run (A job will be scheduled every 5 minutes; For normal operation ~100 or more, in WASM mode ~20 is recommended)')"
 					:title="t('recognize', 'The number of files to process per job run (A job will be scheduled every 5 minutes; For normal operation ~100 or more, in WASM mode ~20 is recommended)')"
-					@update:value="onChange" />
+					@update:model-value="onChange" />
 			</p>
 			<p>&nbsp;</p>
 			<p>
-				<NcCheckboxRadioSwitch :checked.sync="settings['landmarks.enabled']"
+				<NcCheckboxRadioSwitch v-model="settings['landmarks.enabled']"
 					type="switch"
 					:disabled="!settings['imagenet.enabled']"
-					@update:checked="onChange">
+					@update:model-value="onChange">
 					{{ t('recognize', 'Enable landmark recognition (e.g. Eiffel Tower, Golden Gate Bridge)') }}
 				</NcCheckboxRadioSwitch>
 				<NcTextField :disabled="!settings['imagenet.enabled'] || !settings['landmarks.enabled']"
-					:value.sync="settings['landmarks.batchSize']"
+					v-model="settings['landmarks.batchSize']"
 					:label-visible="true"
 					:label="t('recognize', 'The number of files to process per job run (A job will be scheduled every 5 minutes; For normal operation ~100 or more, in WASM mode ~20 is recommended)')"
 					:title="t('recognize', 'The number of files to process per job run (A job will be scheduled every 5 minutes; For normal operation ~100 or more, in WASM mode ~20 is recommended)')"
-					@update:value="onChange" />
+					@update:model-value="onChange" />
 			</p>
 		</NcSettingsSection>
 		<NcSettingsSection :name="t('recognize', 'Audio tagging')">
@@ -142,15 +168,15 @@
 				</NcNoteCard>
 			</template>
 			<p>
-				<NcCheckboxRadioSwitch :checked.sync="settings['musicnn.enabled']" type="switch" @update:checked="onChange">
+				<NcCheckboxRadioSwitch v-model="settings['musicnn.enabled']" type="switch" @update:model-value="onChange">
 					{{ t('recognize', 'Enable music genre recognition (e.g. pop, rock, folk, metal, new age)') }}
 				</NcCheckboxRadioSwitch>
 				<NcTextField :disabled="!settings['musicnn.enabled']"
-					:value.sync="settings['musicnn.batchSize']"
+					v-model="settings['musicnn.batchSize']"
 					:label-visible="true"
 					:label="t('recognize', 'The number of files to process per job run (A job will be scheduled every 5 minutes; For normal operation ~100 or more, in WASM mode ~20 is recommended)')"
 					:title="t('recognize', 'The number of files to process per job run (A job will be scheduled every 5 minutes; For normal operation ~100 or more, in WASM mode ~20 is recommended)')"
-					@update:value="onChange" />
+					@update:model-value="onChange" />
 			</p>
 		</NcSettingsSection>
 		<NcSettingsSection :name="t('recognize', 'Video tagging')">
@@ -169,38 +195,47 @@
 				</NcNoteCard>
 			</template>
 			<p>
-				<NcCheckboxRadioSwitch :checked.sync="settings['movinet.enabled']"
+				<NcCheckboxRadioSwitch v-model="settings['movinet.enabled']"
 					type="switch"
-						@update:checked="onChange">
+					@update:model-value="onChange">
 					{{ t('recognize', 'Enable human action recognition (e.g. arm wrestling, dribbling basketball, hula hooping)') }}
 				</NcCheckboxRadioSwitch>
 				<NcTextField :disabled="!settings['movinet.enabled']"
-					:value.sync="settings['movinet.batchSize']"
+					v-model="settings['movinet.batchSize']"
 					:label-visible="true"
 					:label="t('recognize', 'The number of files to process per job run (A job will be scheduled every 5 minutes; For normal operation ~20 or more, in WASM mode ~5 is recommended)')"
 					:title="t('recognize', 'The number of files to process per job run (A job will be scheduled every 5 minutes; For normal operation ~20 or more, in WASM mode ~5 is recommended)')"
-					@update:value="onChange" />
+					@update:model-value="onChange" />
 			</p>
 		</NcSettingsSection>
-		<NcSettingsSection :name="t('recognize', 'Reset')">
-			<p>{{ t('recognize', 'Click the button below to remove all tags from all files that have been classified so far.') }}</p>
-			<button class="button" @click="onReset">
-				{{ t('recognize', 'Reset tags for classified files') }}
-			</button>
-			<p>&nbsp;</p>
-			<p>{{ t('recognize', 'Click the button below to remove all face detections from all files that have been classified so far.') }}</p>
-			<button class="button" @click="onResetFaces">
-				{{ t('recognize', 'Reset faces for classified files') }}
-			</button>
-			<p>&nbsp;</p>
-			<p>{{ t('recognize', 'Click the button below to rescan all files in this instance and add them to the classifier queues.') }}</p>
+		<NcSettingsSection :name="t('recognize', 'Maintenance')"
+			:description="t('recognize', 'None of these actions classify files immediately. Classification always happens in the background service, as described in \'How Recognize works\' above.')">
+			<h3>{{ t('recognize', 'Rescan all files') }}</h3>
+			<p>{{ t('recognize', 'Records all supported files of all users as waiting again, so that every file is classified anew, including files that have been classified before. Existing tags and faces are kept.') }}</p>
+			<p>{{ t('recognize', 'This first removes Recognize\'s pending crawl jobs. It then schedules a background job that starts one crawl job per storage. Over the next cron runs, the crawl jobs record the files and the background service works through them. Depending on the number of files, it can take a while until the queue counts go up.') }}</p>
+			<p>{{ t('recognize', 'You do not need this after enabling a classifier, because existing files are then crawled automatically. It is useful if files were missed, or after resetting tags or faces. Terminal equivalent: {command}', { command: 'occ recognize:recrawl' }) }}</p>
 			<button class="button" @click="onRescan">
 				{{ t('recognize', 'Rescan all files') }}
 			</button>
-			<p>&nbsp;</p>
-			<p>{{ t('recognize', 'Click the button below to clear the classifier queues and clear all background jobs. This is useful when you want to do the initial classification using the terminal command.') }}</p>
+
+			<h3>{{ t('recognize', 'Clear background jobs') }}</h3>
+			<p>{{ t('recognize', 'Removes all of Recognize\'s scheduled crawl and face clustering background jobs. Files already waiting for the background service stay queued, and existing tags and faces are kept. Terminal equivalent: {command}', { command: 'occ recognize:clear-background-jobs' }) }}</p>
 			<button class="button" @click="onClearJobs">
-				{{ t('recognize', 'Clear queues and background jobs') }}
+				{{ t('recognize', 'Clear background jobs') }}
+			</button>
+
+			<h3>{{ t('recognize', 'Reset tags') }}</h3>
+			<p>{{ t('recognize', 'Removes the tags that Recognize assigns (objects, landmarks, music genres and actions) from all files that it has classified so far. Faces are not affected.') }}</p>
+			<p>{{ t('recognize', 'Files are not classified again automatically. Use "Rescan all files" afterwards if you want them to be tagged again. The tags themselves remain in the system even if no file uses them anymore; you can delete unused tags with {command}. Terminal equivalent: {command2}', { command: 'occ recognize:cleanup-tags', command2: 'occ recognize:reset-tags' }) }}</p>
+			<button class="button" @click="onReset">
+				{{ t('recognize', 'Reset tags for classified files') }}
+			</button>
+
+			<h3>{{ t('recognize', 'Reset faces') }}</h3>
+			<p>{{ t('recognize', 'Deletes all detected faces and all people (face clusters) of all users, including the names users have given to people. This cannot be undone.') }}</p>
+			<p>{{ t('recognize', 'Faces are not detected again automatically. Use "Rescan all files" afterwards to detect faces again. If you only want to redo the grouping into people and keep the detected faces, use {command} in the terminal instead. Terminal equivalent: {command2}', { command: 'occ recognize:reset-face-clusters', command2: 'occ recognize:reset-faces' }) }}</p>
+			<button class="button" @click="onResetFaces">
+				{{ t('recognize', 'Reset faces for classified files') }}
 			</button>
 		</NcSettingsSection>
 		<NcSettingsSection :name="t('recognize', 'Background service')">
@@ -239,14 +274,14 @@
 				{{ t('recognize', 'If the shipped FFmpeg binary doesn\'t work on your system for some reason you can set the path to a custom FFmpeg binary.') }}
 			</p>
 			<p>
-				<NcTextField :value.sync="settings['ffmpeg_binary']" @update:value="onChange" />
+				<NcTextField v-model="settings['ffmpeg_binary']" @update:model-value="onChange" />
 			</p>
 		</NcSettingsSection>
 		<NcSettingsSection :name="t('recognize', 'Terminal commands') ">
 			<p>{{ t('recognize', 'To queue every existing file for classification, run the following on the server terminal. The recognize background service picks the work up from there.') }}</p>
 			<pre><code>occ recognize:recrawl</code></pre>
 			<p>&nbsp;</p>
-			<p>{{ t('recognize', 'Before running a full initial classification run on the terminal, you should stop all background processing that Recognize scheduled upon installation to avoid interference.') }}</p>
+			<p>{{ t('recognize', 'To remove the crawl and face clustering background jobs, like the "Clear background jobs" button, run the following:') }}</p>
 			<pre><code>occ recognize:clear-background-jobs</code></pre>
 			<p>&nbsp;</p>
 			<p>{{ t('recognize', 'To run a face clustering run on for each user in the terminal, run the following. Consider adding the parameter --batch-size 10000 for large libraries to avoid PHP memory exhaustion. (The clustering will run in sequence inside your terminal.)') }}</p>
@@ -281,6 +316,9 @@ const SETTINGS = ['imagenet.enabled', 'landmarks.enabled', 'faces.enabled', 'mus
 
 const BOOLEAN_SETTINGS = ['imagenet.enabled', 'landmarks.enabled', 'faces.enabled', 'musicnn.enabled', 'movinet.enabled', 'faces.status', 'imagenet.status', 'landmarks.status', 'movinet.status', 'musicnn.status', 'faces.lastFile', 'imagenet.lastFile', 'landmarks.lastFile', 'movinet.lastFile', 'musicnn.lastFile', 'clusterFaces.status']
 
+// Dimensions of the face embeddings the background service stores
+const FACE_EMBEDDING_DIMENSIONS = 512
+
 const MAX_RELATIVE_DATE = 1000 * 60 * 60 * 24 * 7 // one week
 
 export default {
@@ -307,10 +345,14 @@ export default {
 			musicnnJobs: null,
 			clusterFacesJobs: null,
 			tagsEnabled: null,
+			faceEmbeddingDimensions: null,
 		}
 	},
 
 	computed: {
+		faceEmbeddingMismatch() {
+			return Boolean(this.faceEmbeddingDimensions) && this.faceEmbeddingDimensions !== FACE_EMBEDDING_DIMENSIONS
+		},
 	},
 
 	watch: {
@@ -322,6 +364,7 @@ export default {
 	async created() {
 		this.modelsDownloaded = loadState('recognize', 'modelsDownloaded')
 		this.tagsEnabled = loadState('recognize', 'tagsEnabled')
+		this.faceEmbeddingDimensions = loadState('recognize', 'faceEmbeddingDimensions', null)
 		this.getCount()
 		this.getDaemonStatus()
 		this.getFfmpegStatus()
@@ -390,6 +433,7 @@ export default {
 		async onResetFaces() {
 			this.loading = true
 			await axios.get(generateUrl('/apps/recognize/admin/resetFaces'))
+			this.faceEmbeddingDimensions = null
 			this.loading = false
 			this.success = true
 			setTimeout(() => {
@@ -414,9 +458,15 @@ export default {
 			this.countQueued = resp.data
 		},
 		async getFfmpegStatus() {
-			const resp = await axios.get(generateUrl('/apps/recognize/admin/ffmpeg'))
-			const { ffmpeg } = resp.data
-			this.ffmpeg = ffmpeg
+			try {
+				const resp = await axios.get(generateUrl('/apps/recognize/admin/ffmpeg'))
+				const { ffmpeg } = resp.data
+				// Anything but a version string means we could not determine the version
+				this.ffmpeg = typeof ffmpeg === 'string' && ffmpeg !== '' ? ffmpeg : false
+			} catch (e) {
+				console.error(e)
+				this.ffmpeg = false
+			}
 		},
 		async getCronStatus() {
 			const resp = await axios.get(generateUrl('/apps/recognize/admin/cron'))
@@ -522,6 +572,20 @@ figure[class^='icon-'] {
 	position: fixed;
 	top: 70px;
 	right: 20px;
+}
+
+#recognize .recognize-steps {
+	list-style: decimal;
+	padding-inline-start: 20px;
+}
+
+#recognize .recognize-steps li {
+	margin-bottom: 8px;
+}
+
+#recognize h3 {
+	margin-top: 20px;
+	font-weight: bold;
 }
 
 #recognize a:link, #recognize a:visited, #recognize a:hover {

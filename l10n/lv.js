@@ -1,6 +1,9 @@
 OC.L10N.register(
     "recognize",
     {
+    "Categories" : "Kategorijas",
+    "Images" : "Attēli",
+    "Videos" : "Video",
     "Smart media tagging and face recognition with on-premises machine learning models" : "Viedā informācijas nesēju atzīmēšana ar birkām un sejas atpazīšana ar uz vietas izvietotiem mašīnmācīšanās modeļiem.",
     "Failed to load settings" : "Neizdevās ielādēt iestatījumus",
     "Failed to save settings" : "Neizdevās saglabāt iestatījumus",
@@ -13,7 +16,6 @@ OC.L10N.register(
     "Face recognition:" : "Seju atpazīšana:",
     "There are queued files in the face recognition queue but no background job is scheduled to process them." : "Ir ierindotas datnes seju atpazīšanas rindā, bet nav ieplānots neviens fona darbs, kas tās apstrādātu.",
     "Enable face recognition (groups photos by faces that appear in them; UI is in the photos app)" : "Iespējot seju atpazīšanu (apkopo fotoattēlus pēc sejām, kas parādās tajos; lietotāja saskarne ir fotoattēlu lietotnē)",
-    "Reset" : "Atiestatīt",
     "Farm" : "Ferma",
     "Landscape" : "Ainava",
     "Portrait" : "Portrets",
@@ -22,6 +24,7 @@ OC.L10N.register(
     "Music" : "Mūzika",
     "Office" : "Birojs",
     "Car" : "Automašīna",
+    "Display" : "Attēlojums",
     "Bike" : "Velosipēds",
     "Camping" : "Kempings",
     "Barbecue" : "Bārbekjū",

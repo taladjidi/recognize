@@ -1,12 +1,15 @@
 OC.L10N.register(
     "recognize",
     {
+    "Categories" : "Vipengele",
+    "Images" : "Picha",
+    "Videos" : "Picha mjongeo",
     "Failed to load settings" : "Failed to load settings",
     "Failed to save settings" : "Failed to save settings",
     "never" : "kamwe",
     "{time} ago" : "{time} uliopita",
     "Status" : "Wadhifa",
-    "Reset" : "Pangilia upya",
+    "Background jobs" : "Kazi za asili",
     "Checking FFmpeg" : "Inaangalia FFmpeg",
     "Landscape" : "Landscape",
     "Portrait" : "Portrait",

@@ -4,6 +4,89 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [13.2.1] - 2026-11-23
+
+### Fixed
+
+* fix: Warn the admin about mismatched face dimensions
+* fix(clustering): stop undefined-key warnings in SquaredDistance on ragged vectors (thanks to RanaKhan77)
+* fix: Reduce TaskProcessing batch size
+* feat(queue): log clearing queues and scheduling a recrawl to the audit log
+* feat(tags): log deletion of empty and legacy system tags to the audit log
+* feat(reset): log bulk resets of classifications and faces to the audit log
+* feat(settings): log setting changes to the audit log
+* fix(l10n): Update translations from Transifex
+
+## [13.2.0] - 2026-11-03
+
+### New
+* enh: Improve self-documentation in the admin settings
+* perf(dav): Load detections in bulk
+* perf: Only run userMountCache->clear() per batch
+
+### Fixed
+
+* fix(RemoveDuplicateFaceDetections): Prioritize clustered faces + work in batches
+* fix: Prevent duplicates and clean up remaining near duplicates
+* fix(FsMove): Remove unused columns
+* fix(insertMove): Use a transaction
+* fix(onAccessUpdate): Correct user access for shared subdirectories
+* fix(FsActionService): Don't lose subdirectory files in onMove
+* fix(FileListener): Queue move actions correctly and fix FsActionMapper
+* fix(dav): Check ownership of face detections
+* fix(dav): Only return the current user's face detections
+* fix(ClusterFacesJob): Add a global limit on clustering runs
+* fix(ClusterFacesJob): Calculate clustering memory correctly and use a lock per user
+* fix(FsActionMapper): Make sure to use DB index
+* fix: Remove google-img-scrap
+* fix: log model download URL and destination (thanks to Ravi Shankar)
+* chore(deps): Update dependencies
+* fix(l10n): Update translations from Transifex
+
+## [13.1.0] - 2026-08-26
+
+### New
+
+ - feat(deps): Add Nextcloud 36 support
+
+### Fixed
+
+* fix(l10n): Update translations from Transifex
+* fix(nodejs): Upgrade shipped nodejs to v22
+* fix(ClusterFacesJob): Adjust clustering badge size to memory limit automatically
+* fix(FsActionService): Schedule ClusterFacesJob with userId casted to strings
+* fix: Fix admin page
+
+## [13.0.0] - 2026-08-06
+
+### Breaking changes
+- Drop support for nc < 35
+
+### New
+* feat: Add recognize_backend exApp integration: Payloads can now be processed on a separate machine via AppAPI
+* feat(deps): Add Nextcloud 35 support
+
+### Fixed
+* fix(QueueMapper): Do not mutate queueItem
+* fix: inject HTTP proxy env vars into node subprocess calls (thanks to likehopper)
+* chore: Upgrade to vue 3 and nextcloud-vue 9
+* fix(l10n): Update translations from Transifex
+
+## [12.0.0] - 2026-04-07
+
+### Breaking changes
+
+- Drop support for Nextcloud 33
+
+### Fixed
+
+* fix: Add migration changing non-lazy config entries to lazy
+* fix(l10n): Update translations from Transifex
+* perf: Port away from more getById
+* fix: Migrate `getById` to `getFirstNodeById`
+* fix: do not declare the id column type
+* fix: Do not attempt to classify TIFF files
+
 ## [11.0.1] - 2025-11-12
 
 ### Fixed
