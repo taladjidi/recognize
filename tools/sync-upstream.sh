@@ -39,8 +39,7 @@ fetch_upstream() {
 nc_range() {
 	git show "$1:$INFO_XML" 2>/dev/null | tr '\n' ' ' \
 		| grep -oE '<nextcloud[^>]*>' | head -n 1 \
-		| sed -nE 's/.*min-version="([0-9]+)[^"]*".*/\1/p; s/.*max-version="([0-9]+)[^"]*".*/ \1/p' \
-		| tr -d '\n'
+		| sed -nE 's/.*min-version="([0-9]+)[^"]*"([^>]*max-version="([0-9]+))?.*/\1 \3/p'
 }
 
 # The newest upstream stable branch whose info.xml range covers the major.
