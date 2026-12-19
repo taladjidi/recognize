@@ -155,7 +155,7 @@ def db(config):
     d = DB(config)
     text = "TEXT" if d.dialect == "sqlite3" else "VARCHAR(4000) COLLATE utf8mb4_bin"
     for table in ("storages", "mimetypes", "filecache", "recognize_face_detections", "recognize_face_clusters",
-                  "users", "preferences"):
+                  "users", "preferences", "files_metadata_index"):
         d._execute(f"DROP TABLE IF EXISTS oc_{table}")
     d.create_face_detections_table()
     d.create_face_clusters_table()
@@ -164,6 +164,8 @@ def db(config):
         f"CREATE TABLE oc_mimetypes (id INTEGER PRIMARY KEY, mimetype {text})",
         f"CREATE TABLE oc_filecache (fileid INTEGER PRIMARY KEY, storage INTEGER, path {text}, name {text},"
         f" mimetype INTEGER, etag {text}, mtime INTEGER, size BIGINT)",
+        f"CREATE TABLE oc_files_metadata_index (id INTEGER PRIMARY KEY, file_id BIGINT, meta_key {text},"
+        f" meta_value_string {text}, meta_value_int BIGINT)",
         f"CREATE TABLE oc_users (uid {text}, displayname {text})",
         f"CREATE TABLE oc_preferences (userid {text}, appid {text}, configkey {text}, configvalue {text})",
     ):
@@ -171,6 +173,7 @@ def db(config):
     rows = {
         "oc_storages": [(1, "home::alice"), (2, "home::bob"), (3, "object::user:carol")],
         "oc_mimetypes": [(1, "image/jpeg")],
+        "oc_files_metadata_index": [(1, 10, "photos-original_date_time", None, 50), (2, 10, "photos-size", None, 999)],
         "oc_users": [("alice", "Alice"), ("bob", "Bob"), ("carol", "Carol"), ("dave", "Dave")],
         # dave is disabled; alice's other prefs (and another app's "enabled") do not disable her
         "oc_preferences": [("dave", "core", "enabled", "false"), ("alice", "core", "enabled", "true"),
@@ -292,6 +295,7 @@ class TestQueries:
         f = out["files"][1]
         assert f["path"] == "Photos/a.jpg" and f["name"] == "a.jpg" and f["mime"] == "image/jpeg"
         assert (f["etag"], f["mtime"], f["size"]) == ("e10", 100, 1000)
+        assert f["taken"] == 50 and out["files"][0]["taken"] is None
         assert f["detection"]["id"] == 1 and f["detection"]["crop"].startswith("/recognize-faces/alice/1.jpg?")
 
     def test_pagination_and_past_the_end(self, db):

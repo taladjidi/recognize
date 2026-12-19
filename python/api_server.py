@@ -41,6 +41,7 @@ THUMB_PREFIX = "/recognize-thumbs"
 MAX_THUMB_IDS = 500
 MAX_Q = 100
 MAX_LIMIT = 1000
+TAKEN_KEY = "photos-original_date_time"  # files_metadata_index meta_key of the capture date, Unix s (Photos: OriginalDateTimeMetadataProvider::METADATA_KEY)
 POOL_IDLE = 8
 DB_SLOTS = 8  # concurrent DB connections; more requests wait DB_WAIT s, then 503
 DB_WAIT = 2.0
@@ -207,7 +208,8 @@ def fill_covers(clusters: list[dict], uid: str, crop_secret: str, crop_root: str
 
 def get_cluster(db: DB, uid: str, crop_secret: str, cluster_id: int, offset: int, limit: int,
                 crop_root: str | None = None) -> dict | None:
-    """{id, title, count, files} for one of uid's clusters, newest first; None if not uid's."""
+    """{id, title, count, files} for one of uid's clusters, newest first; None if not uid's.
+    Files carry `taken` (capture date, Unix s, None when Photos indexed none)."""
     return fill_crops(cluster_page(db, uid, cluster_id, offset, limit), uid, crop_secret, crop_root)
 
 
@@ -225,7 +227,9 @@ def cluster_page(db: DB, uid: str, cluster_id: int, offset: int, limit: int) -> 
     mime_join = f"JOIN {db._table('mimetypes')} m ON m.id = fc.mimetype "
     sql = (
         f"SELECT c.title, COUNT(*) OVER () AS cnt, d.id AS did, d.x, d.y, d.width, d.height,"
-        f"  fc.fileid, fc.path, fc.name, m.mimetype, fc.etag, fc.mtime, fc.size "
+        f"  fc.fileid, fc.path, fc.name, m.mimetype, fc.etag, fc.mtime, fc.size,"
+        f"  (SELECT MAX(mi.meta_value_int) FROM {db._table('files_metadata_index')} mi "
+        f"WHERE mi.file_id = fc.fileid AND mi.meta_key = '{TAKEN_KEY}') AS taken "
         f"FROM {det} d JOIN {clusters} c ON c.id = d.cluster_id "
         f"{_owned(db, mime_join)} AND c.id = {p} AND c.user_id = {p} "
         f"ORDER BY fc.mtime DESC, d.id DESC LIMIT {int(limit)} OFFSET {int(offset)}"
@@ -248,7 +252,8 @@ def cluster_page(db: DB, uid: str, cluster_id: int, offset: int, limit: int) -> 
         "id": cluster_id, "title": title, "count": count,
         "files": [{
             "fileid": r["fileid"], "path": r["path"][len("files/"):], "name": r["name"],
-            "mime": r["mimetype"], "etag": r["etag"], "mtime": r["mtime"], "size": r["size"],
+            "mime": r["mimetype"], "etag": r["etag"], "mtime": r["mtime"], "taken": r["taken"],
+            "size": r["size"],
             "detection": {
                 "id": r["did"], "x": r["x"], "y": r["y"], "width": r["width"], "height": r["height"],
             },
