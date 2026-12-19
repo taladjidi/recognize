@@ -654,6 +654,39 @@ class DB:
         )
         return True
 
+    def unassign_face_detections(self, user_id: str, detection_ids: list[int]) -> int:
+        """Send these detections of the user back to unclustered (cluster_id NULL); returns the
+        rows changed. Caller commits."""
+        if not detection_ids:
+            return 0
+        t, p = self._table("recognize_face_detections"), self._ph()
+        cur = self._execute(
+            f"UPDATE {t} SET cluster_id = NULL WHERE user_id = {p} "
+            f"AND id IN ({self._ph(len(detection_ids))})",
+            (user_id, *detection_ids),
+        )
+        return cur.rowcount
+
+    def dissolve_face_cluster(self, user_id: str, cluster_id: int) -> bool:
+        """Send every detection of the user's cluster back to unclustered and delete its row;
+        False (nothing changed) unless the row exists and has no title. Caller commits."""
+        td = self._table("recognize_face_detections")
+        tc = self._table("recognize_face_clusters")
+        p = self._ph()
+        # The DELETE carries the title check: a SELECT first would read this transaction's
+        # snapshot (MySQL REPEATABLE READ) and miss a title the user set since it began.
+        cur = self._execute(
+            f"DELETE FROM {tc} WHERE id = {p} AND user_id = {p} AND (title IS NULL OR title = '')",
+            (cluster_id, user_id),
+        )
+        if cur.rowcount == 0:
+            return False
+        self._execute(
+            f"UPDATE {td} SET cluster_id = NULL WHERE cluster_id = {p} AND user_id = {p}",
+            (cluster_id, user_id),
+        )
+        return True
+
     def get_unclustered_detections(self, user_id: str, min_size: float = 0.0) -> list[dict]:
         """Get face detections that have never been clustered (cluster_id IS NULL)."""
         t = self._table("recognize_face_detections")

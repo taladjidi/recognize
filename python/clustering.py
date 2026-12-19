@@ -6,20 +6,26 @@ Runs per-user: each user's faces are clustered independently.
 Flow of cluster_user_faces:
   1. Load the user's clusters, every clustered face (reference) and the
      unclustered ("fresh", incl. user-rejected) faces.
-  2. A fresh face joins an existing cluster when its nearest reference faces
+  2. Unrecognisable faces (no usable identity: their embedding lies near the
+     model's embedding of a featureless crop) are never clustered: they leave
+     untitled clusters, an untitled cluster whose other faces are not one
+     person is dissolved, and they are neither reference nor fresh faces.
+  3. A fresh face joins an existing cluster when its nearest reference faces
      agree on that cluster and all lie within NEIGHBOUR_MAX_DISTANCE.
-  3. Fresh faces left over are grouped by two-pass clustering (DBSCAN, then
+  4. Fresh faces left over are grouped by two-pass clustering (DBSCAN, then
      agglomerative on micro-cluster centroids) into new clusters.
-  4. Duplicate clusters (same person split in two) are merged, titled clusters
+  5. Duplicate clusters (same person split in two) are merged, titled clusters
      being kept; two titled clusters never merge.
-  5. Per-detection thresholds (negative feedback from user removals) are
-     respected in steps 2 and 3.
+  6. Per-detection thresholds (negative feedback from user removals) are
+     respected in steps 3 and 4.
 
 This preserves user work (renames, merges, manual assignments) while still
 discovering new clusters from fresh detections.
 """
 
+import json
 import logging
+import os
 import time
 import traceback
 from typing import NamedTuple
@@ -55,6 +61,19 @@ MIN_LEFTOVER_FACES = 2  # Fewer leftover faces cannot form a new cluster
 MIN_MERGE_CLUSTERS = 2  # Fewer clusters cannot hold a duplicate
 EMBEDDING_DIM = 512  # ArcFace embedding size
 UNIT_SQUARED_DISTANCE = 2.0  # |a-b|^2 = 2 - 2 a.b for unit vectors
+# Faces with no usable identity (blur, occlusion, non-faces) embed near one direction, the
+# model's embedding of a black crop (written by tools/faces_eval/unrecognisable_face.py).
+# Same library: cosine to it is above 0.3 for 79% of the faces of its seven mixed clusters
+# and for 8 of 9,349 faces of named clusters; the histogram has its valley at 0.25-0.3.
+UNRECOGNISABLE_FACE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "unrecognisable_face.json")
+UNRECOGNISABLE_MIN_COS = 0.3   # cosine, unit vectors
+MIN_KEPT_FACES = 2             # recognisable faces an untitled cluster needs to stay a cluster
+# Median pairwise distance of one person's faces. Same library: at most 1.17 in named clusters,
+# at least 1.37 in what is left of a mixed cluster once its unrecognisable faces are out.
+ONE_PERSON_MAX_MEDIAN_DISTANCE = 1.2
+
+with open(UNRECOGNISABLE_FACE_PATH) as _f:
+    UNRECOGNISABLE_FACE = np.asarray(json.load(_f), dtype=np.float32)  # [512] unit vector
 
 
 def _calculate_centroid(vectors):
@@ -288,13 +307,69 @@ def _two_pass_cluster(embeddings):
     return final_labels
 
 
+def _unrecognisable(vectors):
+    """[N] bool: faces whose cosine to UNRECOGNISABLE_FACE is above UNRECOGNISABLE_MIN_COS."""
+    return vectors @ UNRECOGNISABLE_FACE > UNRECOGNISABLE_MIN_COS
+
+
+def _one_person(vectors, rng):
+    """True when the faces' median pairwise distance (on a sample) is one person's."""
+    if len(vectors) < MIN_KEPT_FACES:
+        return False
+    if len(vectors) > MERGE_SAMPLE:
+        vectors = vectors[rng.choice(len(vectors), MERGE_SAMPLE, replace=False)]
+    pairs = np.triu_indices(len(vectors), 1)
+    return float(np.median(_distances(vectors, vectors)[pairs])) <= ONE_PERSON_MAX_MEDIAN_DISTANCE
+
+
+def _evict_cluster(db, user_id, cluster_id, members, flagged, vectors, det_ids, rng):
+    """Unassign the cluster's unrecognisable faces, or dissolve it when the rest is not one person.
+
+    Returns ([M] bool mask of the faces unassigned, True when the cluster was dissolved).
+    """
+    rest = members & ~flagged
+    if _one_person(vectors[rest], rng):
+        out = members & flagged
+        db.unassign_face_detections(user_id, det_ids[out].tolist())
+        log.info("Cluster %d: %d unrecognisable faces unassigned, %d kept",
+                 cluster_id, int(out.sum()), int(rest.sum()))
+        return out, False
+    if not db.dissolve_face_cluster(user_id, cluster_id):
+        log.warning("Dissolving cluster %d refused (titled or deleted meanwhile)", cluster_id)
+        return np.zeros_like(members), False
+    log.info("Cluster %d dissolved: %d of its %d faces unrecognisable, the rest not one person",
+             cluster_id, int((members & flagged).sum()), int(members.sum()))
+    return members, True
+
+
+def _evict_unrecognisable(db, user_id, vectors, clusters, det_ids, titled, rng):
+    """Take unrecognisable faces out of untitled clusters (see _evict_cluster).
+
+    Unrecognisable faces of titled clusters stay there (user work) but are not reference faces.
+
+    Returns ([M] bool mask of the reference faces kept, faces unassigned, clusters dissolved).
+    """
+    flagged = _unrecognisable(vectors)
+    unassigned = np.zeros(len(vectors), dtype=bool)
+    n_dissolved = 0
+    for cluster_id in np.unique(clusters[flagged]).tolist():
+        if cluster_id in titled:
+            continue
+        out, dissolved = _evict_cluster(
+            db, user_id, cluster_id, clusters == cluster_id, flagged, vectors, det_ids, rng,
+        )
+        unassigned |= out
+        n_dissolved += dissolved
+    return ~(flagged | unassigned), int(unassigned.sum()), n_dissolved
+
+
 def _removed(row):
     """True for a face the user removed from a cluster (threshold > 0)."""
     return (row.get("threshold") or 0.0) > 0.0
 
 
 def _load_reference(db, user_id, known):
-    """Vectors, cluster ids and file ids of clustered faces whose cluster row exists.
+    """Vectors, cluster ids, file ids and detection ids of clustered faces whose cluster row exists.
 
     Faces the user removed before (threshold > 0) are left out.
     """
@@ -303,7 +378,16 @@ def _load_reference(db, user_id, known):
     vectors = np.array([r["face_vector"] for r in rows], dtype=np.float32).reshape(-1, EMBEDDING_DIM)
     clusters = np.array([r["cluster_id"] for r in rows], dtype=np.int64)
     files = np.array([r["file_id"] for r in rows], dtype=np.int64)
-    return vectors, clusters, files
+    ids = np.array([r["id"] for r in rows], dtype=np.int64)
+    return vectors, clusters, files, ids
+
+
+def _load_fresh(db, user_id):
+    """Recognisable unclustered faces big enough to cluster: (rows, [N, 512] float32 vectors)."""
+    rows = db.get_unclustered_detections(user_id, min_size=MIN_DETECTION_SIZE)
+    vectors = np.array([r["face_vector"] for r in rows], dtype=np.float32).reshape(-1, EMBEDDING_DIM)
+    keep = ~_unrecognisable(vectors)
+    return [r for r, k in zip(rows, keep) if k], vectors[keep]
 
 
 def _may_join(threshold, vector, centroid):
@@ -380,9 +464,10 @@ def _merge_duplicates(db, user_id, vectors, clusters, file_ids, titled, rng):
 def cluster_user_faces(db, user_id):
     """Incremental semi-supervised clustering for a single user.
 
-    Preserves existing cluster assignments and user edits. Assigns unclustered
-    (fresh + rejected) detections to existing clusters by nearest neighbours,
-    groups the rest into new clusters, then merges duplicate clusters.
+    Preserves titled clusters and user edits. Takes unrecognisable faces out of
+    untitled clusters, assigns recognisable unclustered (fresh + rejected)
+    detections to existing clusters by nearest neighbours, groups the rest into
+    new clusters, then merges duplicate clusters.
 
     Args:
         db: DB instance.
@@ -396,8 +481,14 @@ def cluster_user_faces(db, user_id):
     clusters = db.get_face_clusters_for_user(user_id)
     known = {c["id"] for c in clusters}
     titled = {c["id"] for c in clusters if c.get("title")}
-    ref_vecs, ref_clusters, ref_files = _load_reference(db, user_id, known)
-    fresh = db.get_unclustered_detections(user_id, min_size=MIN_DETECTION_SIZE)
+    rng = np.random.default_rng(MERGE_SEED)
+    ref_vecs, ref_clusters, ref_files, ref_ids = _load_reference(db, user_id, known)
+    keep, n_evicted, n_dissolved = _evict_unrecognisable(
+        db, user_id, ref_vecs, ref_clusters, ref_ids, titled, rng,
+    )
+    db.commit()
+    ref_vecs, ref_clusters, ref_files = ref_vecs[keep], ref_clusters[keep], ref_files[keep]
+    fresh, fresh_vecs = _load_fresh(db, user_id)
 
     n_faces = len(fresh) + len(ref_vecs)
     n_clusters = len(clusters)
@@ -405,13 +496,11 @@ def cluster_user_faces(db, user_id):
         log.debug("User %s: not enough data for clustering (%d total, %d fresh)",
                   user_id, n_faces, len(fresh))
         return {
-            "n_faces": n_faces, "n_clusters": n_clusters,
-            "n_noise": 0, "n_assigned": 0, "elapsed_s": 0.0,
+            "n_faces": n_faces, "n_clusters": n_clusters - n_dissolved,
+            "n_noise": 0, "n_assigned": 0, "n_evicted": n_evicted, "elapsed_s": 0.0,
         }
 
-    rng = np.random.default_rng(MERGE_SEED)
     n_merged = _merge_duplicates(db, user_id, ref_vecs, ref_clusters, ref_files, titled, rng)
-    fresh_vecs = np.array([d["face_vector"] for d in fresh], dtype=np.float32)
     targets = _neighbour_targets(fresh_vecs, ref_vecs, ref_clusters)
     assigned = _assign_known(db, fresh, fresh_vecs, targets, ref_vecs, ref_clusters)
     leftover = np.flatnonzero(targets == 0)
@@ -429,15 +518,17 @@ def cluster_user_faces(db, user_id):
 
     elapsed = time.monotonic() - t0
     log.info(
-        "User %s: assigned %d detections, %d new clusters, %d merged, %d clusters before (%.2fs)",
-        user_id, len(assigned), n_new_clusters, n_merged, n_clusters, elapsed,
+        "User %s: %d unrecognisable faces unassigned, %d clusters dissolved, assigned %d "
+        "detections, %d new clusters, %d merged, %d clusters before (%.2fs)",
+        user_id, n_evicted, n_dissolved, len(assigned), n_new_clusters, n_merged, n_clusters, elapsed,
     )
     return {
         "n_faces": n_faces,
-        "n_clusters": n_clusters + n_new_clusters - n_merged,
+        "n_clusters": n_clusters + n_new_clusters - n_merged - n_dissolved,
         "n_assigned": len(assigned),
         "n_new_clusters": n_new_clusters,
         "n_merged": n_merged,
+        "n_evicted": n_evicted,
         "n_noise": len(fresh) - len(assigned),
         "elapsed_s": elapsed,
     }

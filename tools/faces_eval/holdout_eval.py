@@ -180,6 +180,18 @@ class MemoryDB:
         self.merged[src_id] = dst_id
         return True
 
+    def unassign_face_detections(self, user_id, detection_ids):
+        rows = [self.row_of[int(d)] for d in detection_ids]
+        self.cluster_id[rows] = 0
+        return len(rows)
+
+    def dissolve_face_cluster(self, user_id, cluster_id):
+        if cluster_id not in self.titles or self.titles[cluster_id]:
+            return False
+        self.cluster_id[self.cluster_id == cluster_id] = 0
+        del self.titles[cluster_id]
+        return True
+
     def assign_detection_to_cluster(self, detection_id, cluster_id):
         self.cluster_id[self.row_of[int(detection_id)]] = cluster_id
 

@@ -4,10 +4,14 @@ import numpy as np
 import pytest
 
 from clustering import (
+    MERGE_MAX_MEDIAN_DISTANCE,
     NEIGHBOUR_MAX_DISTANCE,
+    UNRECOGNISABLE_FACE,
     _calculate_centroid,
+    _distances,
     _euclidean_distance,
     _neighbour_targets,
+    _unrecognisable,
     cluster_all_users,
     cluster_user_faces,
     find_duplicate_clusters,
@@ -29,6 +33,12 @@ UNKNOWN_CLUSTER_FACES = 10
 SHARED_PHOTOS_START = 5000
 FAR_ANGLE = 2.0  # radians; chord 1.68 > NEIGHBOUR_MAX_DISTANCE
 NEAR_ANGLE = 0.5  # radians; chord 0.49
+PERSON_FACES = 20
+UNRECOGNISABLE_FACES = 5
+STRANGERS = 6  # different people, pairwise distance ~1.41
+UNRECOGNISABLE_NOISE = 0.6  # noise norm on the unit anchor: cosine to it 0.86, pairwise distance 0.73
+WIDE_NOISE = 0.0547  # per component: noise norm 1.24, pairwise distance ~1.1 (one person, wide)
+FRESH_START = 5000
 
 
 @pytest.fixture
@@ -611,3 +621,86 @@ class TestReviewRound1:
             ]).astype(np.int64)
             merges = find_duplicate_clusters(vectors, clusters, files, set(), np.random.default_rng(seed))
             assert merges == []
+
+
+def _unrecognisable_faces(n, seed):
+    """n unit vectors near UNRECOGNISABLE_FACE, close enough to each other to form a DBSCAN group."""
+    rng = np.random.default_rng(seed)
+    noise = rng.standard_normal((n, 512)).astype(np.float32)
+    noise *= UNRECOGNISABLE_NOISE / np.linalg.norm(noise, axis=1, keepdims=True)
+    vectors = UNRECOGNISABLE_FACE + noise
+    return vectors / np.linalg.norm(vectors, axis=1, keepdims=True)
+
+
+def _person_faces(seed, n, noise_scale=0.02):
+    return np.array([_make_embedding(_person(seed), noise_scale) for _ in range(n)])
+
+
+class TestUnrecognisableFaces:
+    def test_flags_only_unrecognisable(self):
+        assert _unrecognisable(_unrecognisable_faces(UNRECOGNISABLE_FACES, SEED)).all()
+        assert not _unrecognisable(np.array([_person(s) for s in SEEDS])).any()
+
+    def test_leave_untitled_cluster(self, db):
+        vectors = np.concatenate([_person_faces(SEED, PERSON_FACES), _unrecognisable_faces(UNRECOGNISABLE_FACES, SEED)])
+        cid, ids = _cluster_from(db, "alice", vectors, 1000)
+        stats = cluster_user_faces(db, "alice")
+        got = _cluster_ids(db, "alice")
+        assert [got[i] for i in ids[:PERSON_FACES]] == [cid] * PERSON_FACES
+        assert [got[i] for i in ids[PERSON_FACES:]] == [None] * UNRECOGNISABLE_FACES
+        assert stats["n_evicted"] == UNRECOGNISABLE_FACES
+
+    def test_wide_person_cluster_is_not_dissolved(self, db):
+        person = _person_faces(SEED, PERSON_FACES, WIDE_NOISE)
+        pairs = np.triu_indices(PERSON_FACES, 1)
+        assert np.median(_distances(person, person)[pairs]) > MERGE_MAX_MEDIAN_DISTANCE
+        cid, ids = _cluster_from(db, "alice", np.concatenate([person, _unrecognisable_faces(UNRECOGNISABLE_FACES, SEED)]), 1000)
+        cluster_user_faces(db, "alice")
+        got = _cluster_ids(db, "alice")
+        assert [got[i] for i in ids] == [cid] * PERSON_FACES + [None] * UNRECOGNISABLE_FACES
+
+    def test_cluster_held_by_unrecognisable_faces_is_dissolved(self, db):
+        strangers = np.array([_make_embedding(_person(s)) for s in range(STRANGERS)])
+        _cluster_from(db, "alice", np.concatenate([_unrecognisable_faces(UNRECOGNISABLE_FACES, SEED), strangers]), 1000)
+        stats = cluster_user_faces(db, "alice")
+        assert db.get_face_clusters_for_user("alice") == []
+        assert set(_cluster_ids(db, "alice").values()) == {None}
+        assert stats["n_clusters"] == 0
+
+    def test_titled_cluster_kept_and_joined_by_no_unrecognisable_face(self, db):
+        vectors = np.concatenate([_person_faces(SEED, PERSON_FACES), _unrecognisable_faces(UNRECOGNISABLE_FACES, SEED)])
+        cid, ids = _cluster_from(db, "alice", vectors, 1000, title="Alice")
+        fresh = _insert_faces(db, "alice", list(_unrecognisable_faces(1, SEED + 1)), FRESH_START)
+        cluster_user_faces(db, "alice")
+        got = _cluster_ids(db, "alice")
+        assert [got[i] for i in ids] == [cid] * len(ids)
+        assert got[fresh[0]] is None
+
+    def test_unrecognisable_fresh_faces_form_no_cluster(self, db):
+        faces = list(_person_faces(SEED, PERSON_FACES)) + list(_unrecognisable_faces(UNRECOGNISABLE_FACES, SEED))
+        ids = _insert_faces(db, "alice", faces, 1000)
+        cluster_user_faces(db, "alice")
+        got = _cluster_ids(db, "alice")
+        assert len(db.get_face_clusters_for_user("alice")) == 1
+        assert len({got[i] for i in ids[:PERSON_FACES]}) == 1
+        assert [got[i] for i in ids[PERSON_FACES:]] == [None] * UNRECOGNISABLE_FACES
+
+    def test_db_dissolve_refused_for_titled_or_other_user(self, db):
+        titled, titled_ids = _cluster_from(db, "alice", _person_faces(SEED, SMALL_HALF), 1000, title="Alice")
+        plain, plain_ids = _cluster_from(db, "alice", _person_faces(SEED + 1, SMALL_HALF), 2000)
+        assert not db.dissolve_face_cluster("alice", titled)
+        assert not db.dissolve_face_cluster("bob", plain)
+        assert db.dissolve_face_cluster("alice", plain)
+        db.commit()
+        got = _cluster_ids(db, "alice")
+        assert [got[i] for i in titled_ids + plain_ids] == [titled] * SMALL_HALF + [None] * SMALL_HALF
+        assert [c["id"] for c in db.get_face_clusters_for_user("alice")] == [titled]
+
+    def test_db_unassign_is_scoped_to_user(self, db):
+        cid, ids = _cluster_from(db, "alice", _person_faces(SEED, SMALL_HALF), 1000)
+        assert db.unassign_face_detections("bob", ids) == 0
+        assert db.unassign_face_detections("alice", []) == 0
+        assert db.unassign_face_detections("alice", ids[:1]) == 1
+        db.commit()
+        got = _cluster_ids(db, "alice")
+        assert [got[i] for i in ids] == [None] + [cid] * (SMALL_HALF - 1)
