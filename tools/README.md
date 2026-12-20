@@ -104,9 +104,10 @@ The dump holds face embeddings and cluster titles: keep it out of the repo.
 `tools/browser/nc_browser.mjs` drives headless Chromium through the Photos pages and
 reports, per step, what a user would see: time until the page is quiet, time until the
 first tile image (`first_tile_ms`) and until every in-view tile shows its image
-(`shown_ms`), polled every 50 ms, tiles shown or blank, frame rate while scrolling,
-requests (count, bytes, slowest, failed), console errors and long tasks. Install once
-with `npm ci` in `tools/browser/`.
+(`shown_ms`; taken inside the page on every frame for a full page load, polled every 50
+ms for a step within a page), tiles shown or blank, frame rate while scrolling, requests
+(count, bytes, slowest, failed), console errors and long tasks. Install once with `npm
+ci` in `tools/browser/`.
 
     node tools/browser/nc_browser.mjs --scenario timeline|faces|cluster|viewer|all \
         [--runs N] [--base URL] [--user NAME] [--token-file PATH] [--viewport WxH] [--photos-dir DIR] [--trace]

@@ -328,6 +328,26 @@ export function noteShown(probe, stats, shown, nowMs) {
   }
 }
 
+// Pure: the source of the script that starts the in-page shown probe for tiles of `grid`.
+export function shownProbeSource(grid) {
+  const args = [grid, SCROLL_SELECTOR, KEPT_SELECTOR, STEP_TIMEOUT_MS].map((arg) => JSON.stringify(arg));
+  return `(${probes.installShownProbe})(${probes.tileStats}, ${args.join(', ')})`;
+}
+
+function epochMs(timeOrigin, ms) {
+  return ms == null ? null : timeOrigin + ms;
+}
+
+// Pure: a readShownProbe reading as the Date.now() times that shownSummary expects.
+// A time the page never recorded (or a page without the probe) stays null.
+export function pageShownTimes(reading) {
+  return {
+    firstTileAt: epochMs(reading.timeOrigin, reading.firstTile),
+    shownAt: epochMs(reading.timeOrigin, reading.shown),
+    liveShownAt: epochMs(reading.timeOrigin, reading.liveShown),
+  };
+}
+
 // Probes on every poll, also while requests are in flight: the shown times need it.
 // The page is also busy while the kept copy is up: the live app is not shown yet.
 async function isBusy(ctx, step) {
@@ -402,7 +422,8 @@ function sinceOrigin(atMs, originMs) {
 }
 
 // shown_ms is when the screen first showed its content (the kept copy counts),
-// live_shown_ms when the live app did.
+// live_shown_ms when the live app did. A full page load takes them inside the page on
+// every frame; any other step from the poll (every POLL_INTERVAL_MS).
 // shown_limit_ms is null for scroll steps: they are reported, not limited.
 function shownSummary(ctx, step, originMs) {
   const { probe } = ctx;
@@ -414,13 +435,31 @@ function shownSummary(ctx, step, originMs) {
   };
 }
 
+// Runs the step's action. A full page load of a grid carries the in-page shown probe,
+// registered for that navigation only.
+async function runAction(ctx, step) {
+  if (!(step.pageLoad && step.grid)) {
+    return step.action(ctx);
+  }
+  const { identifier } = await ctx.page.evaluateOnNewDocument(shownProbeSource(step.grid));
+  try {
+    return await step.action(ctx);
+  } finally {
+    await ctx.page.removeScriptToEvaluateOnNewDocument(identifier);
+  }
+}
+
 async function runStep(ctx, scenario, step, run, startMs) {
   const { page, rec } = ctx;
   await page.evaluate(probes.resetMetrics);
-  await step.action(ctx);
+  await runAction(ctx, step);
   rec.markActionEnd();
   const originMs = step.scroll ? rec.actionEndAt : startMs;
   const { settled, tiles } = await settleAndRead(ctx, step, originMs);
+  if (step.pageLoad && step.grid) {
+    // The page saw these on every frame from the start of the navigation; the poll only starts at DOMContentLoaded.
+    Object.assign(ctx.probe, pageShownTimes(await page.evaluate(probes.readShownProbe)));
+  }
   const frames = await readFrames(ctx, step);
   const longTasks = await page.evaluate(probes.readMetrics);
   const checks = step.check ? await step.check(ctx) : null;
@@ -571,7 +610,7 @@ async function runScenario(ctx, scenario, run) {
     if (result.fault) {
       break;
     }
-    if (step.keep) {
+    if (step.pageLoad) {
       await sleep(KEEP_WAIT_MS);
     }
   }

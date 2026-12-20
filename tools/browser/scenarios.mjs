@@ -116,11 +116,11 @@ function scrollSteps(count, grid) {
   return Array.from({ length: count }, (_, i) => ({ name: `scroll_${i + 1}`, action: startScroll, grid, scroll: true }));
 }
 
-// keep marks a full page load whose first screen the page keeps for the next load.
-const LOAD_TIMELINE = { name: 'load', action: openTimeline, grid: TILE_SELECTOR, keep: true };
-const LOAD_FACES = { name: 'load', action: openFaces, grid: COVER_SELECTOR, keep: true };
+// pageLoad marks a full page load: its shown times are taken inside the page from the start of the navigation, and the page keeps its first screen for the next load.
+const LOAD_TIMELINE = { name: 'load', action: openTimeline, grid: TILE_SELECTOR, pageLoad: true };
+const LOAD_FACES = { name: 'load', action: openFaces, grid: COVER_SELECTOR, pageLoad: true };
 const OPEN_PERSON = { name: 'open_person', action: openFirstPerson, grid: TILE_SELECTOR };
-const LOAD_PERSON = { name: 'load_person', action: reopenPage, grid: TILE_SELECTOR, keep: true };
+const LOAD_PERSON = { name: 'load_person', action: reopenPage, grid: TILE_SELECTOR, pageLoad: true };
 
 // A step: action(ctx) does the work; the runner then waits for "settled" (network
 // quiet, `ready(ctx)` true, and, when `grid` is set, tiles of that selector visible

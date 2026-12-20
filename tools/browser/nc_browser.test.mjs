@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { scrollAndSample, scrollApplied } from './page_probes.mjs';
-import { assetResponse, overrideFaults, authHeaders, checkBase, contentShown, noteShown, overrideFile, parseArguments, routeDecision, parseViewport, percentile, redact, requestVerdict, stepFaults } from './nc_browser.mjs';
+import { installShownProbe, scrollAndSample, scrollApplied } from './page_probes.mjs';
+import { assetResponse, overrideFaults, authHeaders, checkBase, contentShown, noteShown, overrideFile, pageShownTimes, parseArguments, routeDecision, parseViewport, percentile, redact, requestVerdict, shownProbeSource, stepFaults } from './nc_browser.mjs';
 
 const BASE = 'https://aladjidi.xyz';
 
@@ -235,4 +235,57 @@ test('scrollAndSample applies every increment at 5 and at 60 frames per second',
     assert.equal(applied, true);
     assert.ok(result.elapsed >= SCROLL_WINDOW_MS);
   }
+});
+
+test('pageShownTimes turns the page times into Date.now() times, null stays null', () => {
+  assert.deepEqual(pageShownTimes({ timeOrigin: 1000, firstTile: 5, shown: 7.5, liveShown: null }), { firstTileAt: 1005, shownAt: 1007.5, liveShownAt: null });
+  assert.deepEqual(pageShownTimes({ timeOrigin: 1000 }), { firstTileAt: null, shownAt: null, liveShownAt: null });
+});
+
+test('shownProbeSource carries the probe, tileStats and the quoted arguments', () => {
+  const source = shownProbeSource('[data-test="media"]');
+  assert.ok(source.startsWith('(async function installShownProbe('));
+  assert.ok(source.includes('function tileStats('));
+  assert.ok(source.endsWith(', "[data-test=\\"media\\"]", "main.app-content", "[data-first-screen]", 30000)'));
+});
+
+const FRAME_MS = 16;
+
+// Runs installShownProbe under a fake rAF and clock (FRAME_MS per frame); returns what it saw.
+async function probeRun(sequence, maxMs) {
+  const saved = { raf: globalThis.requestAnimationFrame, performance: globalThis.performance, window: globalThis.window };
+  let now = 0;
+  const calls = [];
+  globalThis.requestAnimationFrame = (cb) => setImmediate(() => cb((now += FRAME_MS)));
+  globalThis.performance = { now: () => now };
+  globalThis.window = {};
+  const tileStatsFn = (...args) => {
+    calls.push(args);
+    return sequence[Math.min(calls.length, sequence.length) - 1];
+  };
+  try {
+    await installShownProbe(tileStatsFn, 'tile', 'clip', 'kept', maxMs);
+    return { seen: globalThis.window.__ncShown, calls };
+  } finally {
+    Object.assign(globalThis, { requestAnimationFrame: saved.raf, performance: saved.performance, window: saved.window });
+  }
+}
+
+test('installShownProbe records first tile, shown and live shown once each, then stops', async () => {
+  const sequence = [
+    { visible: 0, loaded: 0, kept: false },
+    { visible: 2, loaded: 1, kept: true },
+    { visible: 2, loaded: 2, kept: true },
+    { visible: 2, loaded: 1, kept: false },
+    { visible: 2, loaded: 2, kept: false },
+  ];
+  const { seen, calls } = await probeRun(sequence, 1e6);
+  assert.deepEqual(seen, { firstTile: 2 * FRAME_MS, shown: 3 * FRAME_MS, liveShown: 5 * FRAME_MS });
+  assert.equal(calls.length, sequence.length);
+  assert.deepEqual(calls[0], ['tile', 'clip', 'kept']);
+});
+
+test('installShownProbe gives up after maxMs with nothing recorded', async () => {
+  const { seen } = await probeRun([{ visible: 0, loaded: 0, kept: false }], 100);
+  assert.deepEqual(seen, { firstTile: null, shown: null, liveShown: null });
 });

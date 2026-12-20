@@ -109,6 +109,31 @@ export function tileStats(tileSelector, clipSelector, keptSelector) {
   return { ...stats, kept: kept !== null, tiles_in_dom: tiles.length, probe_ms: performance.now() - startedAt };
 }
 
+// Started on a new document, before any page script. On every animation frame it reads
+// tileStatsFn(...) and records in window.__ncShown, once each, in ms since the start of
+// the navigation (performance.now()), when the first tile image, the whole content (a
+// kept copy counts) and the live app's content were first seen. It stops once the live
+// content is shown or after maxMs. tileStatsFn is tileStats, passed in because a
+// serialised function cannot reach this module.
+export async function installShownProbe(tileStatsFn, tileSelector, clipSelector, keptSelector, maxMs) {
+  const seen = { firstTile: null, shown: null, liveShown: null };
+  window.__ncShown = seen;
+  while (seen.liveShown === null && performance.now() < maxMs) {
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    const stats = tileStatsFn(tileSelector, clipSelector, keptSelector);
+    const shown = stats.visible > 0 && stats.loaded === stats.visible;
+    const now = performance.now();
+    seen.firstTile ??= stats.loaded > 0 ? now : null;
+    seen.shown ??= shown ? now : null;
+    seen.liveShown ??= shown && !stats.kept ? now : null;
+  }
+}
+
+// The shown probe's times with the navigation's start as a Date.now() value.
+export function readShownProbe() {
+  return { ...window.__ncShown, timeOrigin: performance.timeOrigin };
+}
+
 export function isLoginPage() {
   return location.pathname.startsWith('/login') || document.querySelector('form.login-form, input[name="password"]') !== null;
 }
